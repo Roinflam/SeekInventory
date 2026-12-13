@@ -7,6 +7,7 @@ import com.flameforge.seekinventory.claim.ClaimLog;
 import com.flameforge.seekinventory.claim.ClaimManager;
 import com.flameforge.seekinventory.config.DataManager;
 import org.bukkit.Bukkit;
+import pers.tany.yukinoaapi.interfacepart.scheduler.IScheduler;
 import org.bukkit.Material;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -627,7 +628,7 @@ public class ClaimInterface implements InventoryHolder {
      * 延迟 1 tick 关闭界面（避免在事件处理过程中直接关闭容器引发客户端异常）
      */
     private void closeLater() {
-        Bukkit.getScheduler().runTask(plugin, new Runnable() {
+        IScheduler.runAtEntity(plugin, viewer, new Runnable() {
             @Override
             public void run() {
                 if (viewer.isOnline()) {
@@ -677,7 +678,7 @@ public class ClaimInterface implements InventoryHolder {
      * 这份额度已经用完时列表会自动换到还有额度的分类，都用完了就不再打开。</p>
      */
     private void reopenMenuLater() {
-        Bukkit.getScheduler().runTask(plugin, new Runnable() {
+        IScheduler.runAtEntity(plugin, viewer, new Runnable() {
             @Override
             public void run() {
                 if (!viewer.isOnline() || !ClaimMenuInterface.isIdle(viewer)) {

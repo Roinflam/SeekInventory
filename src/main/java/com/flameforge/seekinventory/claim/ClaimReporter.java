@@ -7,7 +7,7 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerJoinEvent;
-import org.bukkit.scheduler.BukkitRunnable;
+import pers.tany.yukinoaapi.interfacepart.scheduler.IScheduler;
 import pers.tany.yukinoaapi.interfacepart.other.IString;
 
 import java.text.SimpleDateFormat;
@@ -73,7 +73,7 @@ public class ClaimReporter {
             return;
         }
 
-        new BukkitRunnable() {
+        IScheduler.runAsync(plugin, new Runnable() {
             @Override
             public void run() {
                 final long id = plugin.getClaimManager().insertLog(log);
@@ -84,7 +84,7 @@ public class ClaimReporter {
                 final String message = buildMessage(log);
 
                 // 发送动作需回主线程执行
-                new BukkitRunnable() {
+                IScheduler.runGlobal(plugin, new Runnable() {
                     @Override
                     public void run() {
                         List<Player> admins = getOnlineAdmins();
@@ -98,16 +98,16 @@ public class ClaimReporter {
                         // 标记已上报（异步写库）
                         final List<Long> ids = new ArrayList<>();
                         ids.add(id);
-                        new BukkitRunnable() {
+                        IScheduler.runAsync(plugin, new Runnable() {
                             @Override
                             public void run() {
                                 plugin.getClaimManager().markReported(ids);
                             }
-                        }.runTaskAsynchronously(plugin);
+                        });
                     }
-                }.runTask(plugin);
+                });
             }
-        }.runTaskAsynchronously(plugin);
+        });
     }
 
     /**
@@ -118,7 +118,7 @@ public class ClaimReporter {
      * @param admin 管理员玩家
      */
     public void deliverPending(final Player admin) {
-        new BukkitRunnable() {
+        IScheduler.runAsync(plugin, new Runnable() {
             @Override
             public void run() {
                 final List<ClaimLog> pending = plugin.getClaimManager().getUnreportedLogs();
@@ -133,7 +133,7 @@ public class ClaimReporter {
                     ids.add(log.getId());
                 }
 
-                new BukkitRunnable() {
+                IScheduler.runAtEntity(plugin, admin, new Runnable() {
                     @Override
                     public void run() {
                         if (!admin.isOnline()) {
@@ -149,16 +149,16 @@ public class ClaimReporter {
                             admin.sendMessage(IString.color(message));
                         }
 
-                        new BukkitRunnable() {
+                        IScheduler.runAsync(plugin, new Runnable() {
                             @Override
                             public void run() {
                                 plugin.getClaimManager().markReported(ids);
                             }
-                        }.runTaskAsynchronously(plugin);
+                        });
                     }
-                }.runTask(plugin);
+                });
             }
-        }.runTaskAsynchronously(plugin);
+        });
     }
 
     /**
@@ -228,14 +228,14 @@ public class ClaimReporter {
             }
 
             // 延迟 3 秒，避免与登录流程中的其他消息混杂
-            new BukkitRunnable() {
+            IScheduler.runAtEntityLater(plugin, player, new Runnable() {
                 @Override
                 public void run() {
                     if (player.isOnline()) {
                         deliverPending(player);
                     }
                 }
-            }.runTaskLater(plugin, 60L);
+            }, 60L);
         }
     }
 }

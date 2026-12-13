@@ -21,8 +21,6 @@ import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.java.JavaPlugin;
-import org.bukkit.scheduler.BukkitRunnable;
-import org.bukkit.scheduler.BukkitTask;
 import org.bstats.bukkit.Metrics;
 import com.flameforge.seekinventory.command.Commands;
 import com.flameforge.seekinventory.command.Inv;
@@ -33,6 +31,7 @@ import com.flameforge.seekinventory.config.LanguageManager;
 import com.flameforge.seekinventory.listenevent.Events;
 import pers.tany.yukinoaapi.interfacepart.other.IString;
 import pers.tany.yukinoaapi.interfacepart.register.IRegister;
+import pers.tany.yukinoaapi.interfacepart.scheduler.IScheduler;
 import pers.tany.yukinoaapi.interfacepart.serializer.ISerializer;
 
 import java.util.ArrayDeque;
@@ -41,11 +40,18 @@ import java.util.Deque;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Queue;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * SeekInventory 插件主类
@@ -76,10 +82,10 @@ public class SeekInventory extends JavaPlugin {
     private ClaimReporter claimReporter;
 
     /** 定时保存任务ID */
-    private int autoSaveTaskId = -1;
+    private IScheduler.Task autoSaveTask;
 
     /** 定期清理任务ID */
-    private int cleanupTaskId = -1;
+    private IScheduler.Task cleanupTask;
 
     /** bStats统计对象 */
     private Metrics metrics;
@@ -112,10 +118,21 @@ public class SeekInventory extends JavaPlugin {
     private List<CapturedSnapshot> roundSnapshots;
 
     /** 这一轮的分批采集任务；null 表示当前没有进行中的一轮 */
-    private BukkitTask roundTask;
+    private IScheduler.Task roundTask;
 
     /** 这一轮开始的时间（毫秒），用于「整轮耗时」日志 */
     private long roundStartTime;
+
+    // Folia 上没有能一次读完所有玩家背包的线程：每名玩家在自己的线程里采，全部采完（或下线）后一起交给写库线程
+    private final AtomicReference<FoliaRound> foliaRound = new AtomicReference<>();
+
+    private static final class FoliaRound {
+        private final Set<UUID> pending = ConcurrentHashMap.newKeySet();
+        private final Queue<CapturedSnapshot> captured = new ConcurrentLinkedQueue<>();
+        private final AtomicInteger remaining = new AtomicInteger();
+        private final AtomicBoolean finished = new AtomicBoolean();
+        private final long startTime = System.currentTimeMillis();
+    }
 
     /**
      * 单线程写库：自动保存和手动保存都排在这里，按交出的先后写入；卸载时等它写完再关连接池。
@@ -175,6 +192,12 @@ public class SeekInventory extends JavaPlugin {
         // 初始化语言管理器
         languageManager = new LanguageManager(this);
         languageManager.loadLanguage();
+
+        if (!hasScheduler()) {
+            sendMessage(languageManager.getMessage("plugin.scheduler-missing"));
+            getServer().getPluginManager().disablePlugin(this);
+            return;
+        }
 
         // 初始化配置管理器
         configManager = new ConfigManager(this);
@@ -296,12 +319,7 @@ public class SeekInventory extends JavaPlugin {
 
         // 定时器必须运行在主线程，因为快照采集会读取 Bukkit Player、Inventory 和 Curios capability。
         // 采集按 tick 分批，真正的数据库写入交给写库线程，不会阻塞主线程等待 SQLite。
-        autoSaveTaskId = new BukkitRunnable() {
-            @Override
-            public void run() {
-                saveAllSnapshots();
-            }
-        }.runTaskTimer(this, intervalTicks, intervalTicks).getTaskId();
+        autoSaveTask = IScheduler.runGlobalTimer(this, task -> saveAllSnapshots(), intervalTicks, intervalTicks);
 
         Map<String, String> placeholders = new HashMap<>();
         placeholders.put("interval", String.valueOf(configManager.getSaveInterval()));
@@ -312,9 +330,9 @@ public class SeekInventory extends JavaPlugin {
      * 停止自动保存任务
      */
     private void stopAutoSaveTask() {
-        if (autoSaveTaskId != -1) {
-            Bukkit.getScheduler().cancelTask(autoSaveTaskId);
-            autoSaveTaskId = -1;
+        if (autoSaveTask != null) {
+            autoSaveTask.cancel();
+            autoSaveTask = null;
         }
     }
 
@@ -323,33 +341,30 @@ public class SeekInventory extends JavaPlugin {
      * 同时执行按数量清理、按天数清理，以及领取模块的过期数据清理
      */
     private void startCleanupTask() {
-        cleanupTaskId = new BukkitRunnable() {
-            @Override
-            public void run() {
-                // 按数量清理（每位玩家保留 maxSnapshots 条）
-                dataManager.cleanAllOldSnapshots();
+        cleanupTask = IScheduler.runAsyncTimer(this, task -> {
+            // 按数量清理（每位玩家保留 maxSnapshots 条）
+            dataManager.cleanAllOldSnapshots();
 
-                // 按天数清理（删除超过 autoCleanDays 天的快照）
-                int autoCleanDays = configManager.getAutoCleanDays();
-                dataManager.cleanExpiredSnapshots(autoCleanDays);
+            // 按天数清理（删除超过 autoCleanDays 天的快照）
+            int autoCleanDays = configManager.getAutoCleanDays();
+            dataManager.cleanExpiredSnapshots(autoCleanDays);
 
-                // 领取模块清理（过期授权、历史日志、孤儿领取记录）
-                if (claimManager != null) {
-                    claimManager.cleanup();
-                }
+            // 领取模块清理（过期授权、历史日志、孤儿领取记录）
+            if (claimManager != null) {
+                claimManager.cleanup();
             }
         // 每小时一次（3600 秒 * 20 tick）。首次推迟 5 分钟（6000 tick）：自动保存默认每 30 分钟一次、同样从启动时算起，
         // 不错开的话每隔一次自动保存就与清理在同一 tick 开始，清理删库时保存会等锁（原来直接失败丢快照）。
-        }.runTaskTimerAsynchronously(this, 72000 + 6000, 72000).getTaskId();
+        }, 72000 + 6000, 72000);
     }
 
     /**
      * 停止定期清理任务
      */
     private void stopCleanupTask() {
-        if (cleanupTaskId != -1) {
-            Bukkit.getScheduler().cancelTask(cleanupTaskId);
-            cleanupTaskId = -1;
+        if (cleanupTask != null) {
+            cleanupTask.cancel();
+            cleanupTask = null;
         }
     }
 
@@ -371,13 +386,12 @@ public class SeekInventory extends JavaPlugin {
      * <p>这样既避免 Mohist/Forge capability 被异步访问，也继续保证数据库 I/O 不占用服务器主线程。</p>
      */
     public void saveAllSnapshots() {
+        if (IScheduler.isFolia()) {
+            startFoliaRound();
+            return;
+        }
         if (!Bukkit.isPrimaryThread()) {
-            new BukkitRunnable() {
-                @Override
-                public void run() {
-                    saveAllSnapshots();
-                }
-            }.runTask(this);
+            IScheduler.runGlobal(this, this::saveAllSnapshots);
             return;
         }
 
@@ -401,12 +415,7 @@ public class SeekInventory extends JavaPlugin {
         roundStartTime = System.currentTimeMillis();
 
         // 第一批就在这一 tick 做；没采完的从下一 tick 起每 tick 接着做
-        roundTask = new BukkitRunnable() {
-            @Override
-            public void run() {
-                captureRoundBatch();
-            }
-        }.runTaskTimer(this, 1L, 1L);
+        roundTask = IScheduler.runGlobalTimer(this, task -> captureRoundBatch(), 1L, 1L);
         captureRoundBatch();
     }
 
@@ -444,11 +453,72 @@ public class SeekInventory extends JavaPlugin {
         try {
             roundSnapshots.add(capturePlayerSnapshot(player));
         } catch (Exception e) {
-            Map<String, String> placeholders = new HashMap<>();
-            placeholders.put("player", player.getName());
-            placeholders.put("error", getErrorMessage(e));
-            sendError(languageManager.getMessage("snapshot.save-player-failed", placeholders));
+            logCaptureFailure(player, e);
         }
+    }
+
+    private void logCaptureFailure(Player player, Exception e) {
+        Map<String, String> placeholders = new HashMap<>();
+        placeholders.put("player", player.getName());
+        placeholders.put("error", getErrorMessage(e));
+        sendError(languageManager.getMessage("snapshot.save-player-failed", placeholders));
+    }
+
+    private void startFoliaRound() {
+        FoliaRound old = foliaRound.get();
+        if (old != null) {
+            // 正常几秒就采完；卡了五分钟多半是哪个玩家的任务没回来，先把已采到的写掉再开新一轮
+            if (System.currentTimeMillis() - old.startTime < 300_000L) {
+                getLogger().warning("上一轮自动保存还没采集完（剩 " + old.pending.size() + " 名玩家），本次跳过");
+                return;
+            }
+            finishFoliaRound(old);
+        }
+
+        List<Player> players = new ArrayList<>(Bukkit.getOnlinePlayers());
+        if (players.isEmpty()) {
+            return;
+        }
+        final FoliaRound round = new FoliaRound();
+        for (Player player : players) {
+            round.pending.add(player.getUniqueId());
+        }
+        round.remaining.set(players.size());
+        if (!foliaRound.compareAndSet(old, round)) {
+            return;
+        }
+
+        for (final Player player : players) {
+            Runnable done = () -> {
+                if (round.remaining.decrementAndGet() <= 0) {
+                    finishFoliaRound(round);
+                }
+            };
+            // retired：玩家在任务执行前下线，下线事件里已经采过了，这里只计数
+            IScheduler.runAtEntityLater(this, player, () -> {
+                if (round.pending.remove(player.getUniqueId())) {
+                    captureIntoFoliaRound(round, player, false);
+                }
+                done.run();
+            }, done, 1L);
+        }
+    }
+
+    private void captureIntoFoliaRound(FoliaRound round, Player player, boolean anyThread) {
+        try {
+            round.captured.add(capturePlayerSnapshot(player, anyThread));
+        } catch (Exception e) {
+            logCaptureFailure(player, e);
+        }
+    }
+
+    private void finishFoliaRound(FoliaRound round) {
+        if (!round.finished.compareAndSet(false, true)) {
+            return;
+        }
+        foliaRound.compareAndSet(round, null);
+        round.pending.clear();
+        writeRound(new ArrayList<>(round.captured), round.startTime);
     }
 
     /**
@@ -458,6 +528,14 @@ public class SeekInventory extends JavaPlugin {
     private final class RoundQuitListener implements Listener {
         @EventHandler(priority = EventPriority.LOWEST)
         public void onPlayerQuit(PlayerQuitEvent evt) {
+            FoliaRound round = foliaRound.get();
+            if (round != null) {
+                Player player = evt.getPlayer();
+                if (round.pending.remove(player.getUniqueId())) {
+                    captureIntoFoliaRound(round, player, false);
+                }
+                return;
+            }
             if (roundTask == null) {
                 return;
             }
@@ -472,6 +550,18 @@ public class SeekInventory extends JavaPlugin {
      * 卸载时调用：进行中的一轮剩下的玩家同步采完，并交给写库线程
      */
     private void finishRoundNow() {
+        FoliaRound round = foliaRound.get();
+        if (round != null) {
+            // 卸载时各区域线程已经停了，剩下的玩家直接在这里读
+            for (UUID uuid : new ArrayList<>(round.pending)) {
+                Player player = Bukkit.getPlayer(uuid);
+                if (round.pending.remove(uuid) && player != null && player.isOnline()) {
+                    captureIntoFoliaRound(round, player, true);
+                }
+            }
+            finishFoliaRound(round);
+            return;
+        }
         if (roundTask == null) {
             return;
         }
@@ -497,6 +587,10 @@ public class SeekInventory extends JavaPlugin {
         roundSnapshots = null;
         pendingCapture.clear();
 
+        writeRound(capturedSnapshots, totalStartTime);
+    }
+
+    private void writeRound(final List<CapturedSnapshot> capturedSnapshots, final long totalStartTime) {
         if (capturedSnapshots == null || capturedSnapshots.isEmpty()) {
             return;
         }
@@ -521,13 +615,10 @@ public class SeekInventory extends JavaPlugin {
             // Bukkit 广播必须回到主线程；插件正在卸载时不再广播。
             if (isEnabled()) {
                 try {
-                    new BukkitRunnable() {
-                        @Override
-                        public void run() {
-                            String message = languageManager.getMessage("snapshot.auto-save-complete");
-                            Bukkit.broadcastMessage(IString.color(message));
-                        }
-                    }.runTask(SeekInventory.this);
+                    IScheduler.runGlobal(SeekInventory.this, () -> {
+                        String message = languageManager.getMessage("snapshot.auto-save-complete");
+                        Bukkit.broadcastMessage(IString.color(message));
+                    });
                 } catch (RuntimeException ignored) {
                     // 卸载过程中排不上任务
                 }
@@ -585,7 +676,11 @@ public class SeekInventory extends JavaPlugin {
      * @throws IllegalStateException 当前不在主线程或玩家已经离线
      */
     private CapturedSnapshot capturePlayerSnapshot(Player player) {
-        if (!Bukkit.isPrimaryThread()) {
+        return capturePlayerSnapshot(player, false);
+    }
+
+    private CapturedSnapshot capturePlayerSnapshot(Player player, boolean anyThread) {
+        if (!anyThread && (player == null ? !Bukkit.isPrimaryThread() : !IScheduler.isOwnedByCurrentRegion(player))) {
             throw new IllegalStateException("玩家快照只能在服务器主线程采集");
         }
         if (player == null || !player.isOnline()) {
@@ -745,13 +840,12 @@ public class SeekInventory extends JavaPlugin {
      * @param player 玩家
      */
     public void savePlayerSnapshot(final Player player) {
-        if (!Bukkit.isPrimaryThread()) {
-            new BukkitRunnable() {
-                @Override
-                public void run() {
-                    savePlayerSnapshot(player);
-                }
-            }.runTask(this);
+        if (player == null ? !Bukkit.isPrimaryThread() : !IScheduler.isOwnedByCurrentRegion(player)) {
+            if (player == null) {
+                IScheduler.runGlobal(this, () -> savePlayerSnapshot(null));
+            } else {
+                IScheduler.runAtEntity(this, player, () -> savePlayerSnapshot(player));
+            }
             return;
         }
 
@@ -767,6 +861,15 @@ public class SeekInventory extends JavaPlugin {
         }
 
         submitWrite(() -> persistCapturedSnapshot(snapshot));
+    }
+
+    private static boolean hasScheduler() {
+        try {
+            Class.forName("pers.tany.yukinoaapi.interfacepart.scheduler.IScheduler");
+            return true;
+        } catch (ClassNotFoundException e) {
+            return false;
+        }
     }
 
     /**

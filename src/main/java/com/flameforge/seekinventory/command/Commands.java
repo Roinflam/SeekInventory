@@ -18,7 +18,7 @@ import org.bukkit.command.ConsoleCommandSender;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
-import org.bukkit.scheduler.BukkitRunnable;
+import pers.tany.yukinoaapi.interfacepart.scheduler.IScheduler;
 import com.flameforge.seekinventory.config.DataManager;
 import com.flameforge.seekinventory.gui.OnlineInterface;
 import pers.tany.yukinoaapi.interfacepart.inventory.IInventory;
@@ -63,12 +63,12 @@ public class Commands implements CommandExecutor {
 
     @Override
     public boolean onCommand(CommandSender sender, Command cmd, String label, String[] args) {
-        new BukkitRunnable() {
+        IScheduler.runAsync(plugin, new Runnable() {
             @Override
             public void run() {
                 handleCommand(sender, args);
             }
-        }.runTaskAsynchronously(plugin);
+        });
         return true;
     }
 
@@ -263,7 +263,7 @@ public class Commands implements CommandExecutor {
 
         // /seek 整体在异步线程分发，Curios capability 只能在主线程读写
         final Player finalTarget = target;
-        Bukkit.getScheduler().runTask(plugin, () -> {
+        IScheduler.runAtEntity(plugin, player, () -> {
             if (!player.isOnline() || !finalTarget.isOnline()) {
                 return;
             }
@@ -433,17 +433,10 @@ public class Commands implements CommandExecutor {
         player.sendMessage(IString.color(plugin.getLanguageManager().getMessage("command.deleting")));
 
         for (Player p : Bukkit.getOnlinePlayers()) {
-            int invRemoved = removeSimilar(p.getInventory(), itemStack);
-            if (invRemoved > 0) {
-                String msg = IString.color(deletedMessage("command.deleted-online-inv", p.getName(), invRemoved));
-                player.sendMessage(msg);
-                Bukkit.getConsoleSender().sendMessage(msg);
-            }
-            int endRemoved = removeSimilar(p.getEnderChest(), itemStack);
-            if (endRemoved > 0) {
-                String msg = IString.color(deletedMessage("command.deleted-online-end", p.getName(), endRemoved));
-                player.sendMessage(msg);
-                Bukkit.getConsoleSender().sendMessage(msg);
+            if (IScheduler.isFolia()) {
+                IScheduler.runAtEntity(plugin, p, () -> deleteOnlinePlayerItem(player, p, itemStack));
+            } else {
+                deleteOnlinePlayerItem(player, p, itemStack);
             }
         }
 
@@ -452,6 +445,21 @@ public class Commands implements CommandExecutor {
         }
 
         player.sendMessage(IString.color(plugin.getLanguageManager().getMessage("command.delete-complete")));
+    }
+
+    private void deleteOnlinePlayerItem(Player player, Player p, ItemStack itemStack) {
+        int invRemoved = removeSimilar(p.getInventory(), itemStack);
+        if (invRemoved > 0) {
+            String msg = IString.color(deletedMessage("command.deleted-online-inv", p.getName(), invRemoved));
+            player.sendMessage(msg);
+            Bukkit.getConsoleSender().sendMessage(msg);
+        }
+        int endRemoved = removeSimilar(p.getEnderChest(), itemStack);
+        if (endRemoved > 0) {
+            String msg = IString.color(deletedMessage("command.deleted-online-end", p.getName(), endRemoved));
+            player.sendMessage(msg);
+            Bukkit.getConsoleSender().sendMessage(msg);
+        }
     }
 
     /**

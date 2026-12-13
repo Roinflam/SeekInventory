@@ -14,7 +14,8 @@ import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
-import org.bukkit.scheduler.BukkitRunnable;
+import pers.tany.yukinoaapi.interfacepart.scheduler.IScheduler;
+import com.flameforge.seekinventory.util.Tasks;
 import pers.tany.yukinoaapi.interfacepart.jsonText.IBungee;
 import pers.tany.yukinoaapi.interfacepart.other.IString;
 
@@ -199,13 +200,13 @@ public class ClaimCommands implements CommandExecutor {
             return;
         }
 
-        new BukkitRunnable() {
+        IScheduler.runAsync(plugin, new Runnable() {
             @Override
             public void run() {
                 final List<ClaimManager.SnapshotEntry> snapshots =
                         plugin.getClaimManager().listSnapshots(player.getName(), type);
 
-                new BukkitRunnable() {
+                IScheduler.runAtEntity(plugin, player, new Runnable() {
                     @Override
                     public void run() {
                         if (!player.isOnline()) {
@@ -213,9 +214,9 @@ public class ClaimCommands implements CommandExecutor {
                         }
                         renderSnapshotList(player, type, snapshots, page);
                     }
-                }.runTask(plugin);
+                });
             }
-        }.runTaskAsynchronously(plugin);
+        });
     }
 
     /**
@@ -418,7 +419,7 @@ public class ClaimCommands implements CommandExecutor {
         final int hours = parsedHours;
         final String granter = sender.getName();
 
-        new BukkitRunnable() {
+        IScheduler.runAsync(plugin, new Runnable() {
             @Override
             public void run() {
                 // 解析规范玩家名：在线优先，其次离线档案
@@ -452,14 +453,14 @@ public class ClaimCommands implements CommandExecutor {
                 }
                 final boolean anyFailed = failed;
 
-                runSync(new Runnable() {
+                runSync(sender, new Runnable() {
                     @Override
                     public void run() {
                         reportGrant(sender, finalName, granted, noSnapshot, anyFailed, count, hours, grantAll);
                     }
                 });
             }
-        }.runTaskAsynchronously(plugin);
+        });
     }
 
     /**
@@ -502,27 +503,29 @@ public class ClaimCommands implements CommandExecutor {
         }
 
         // 目标玩家在线：聊天栏说明 + 屏幕标题 + 可点按钮，没开着别的界面就直接弹出备份列表
-        for (ClaimGrant grant : granted) {
-            Map<String, String> ph = new HashMap<>();
-            ph.put("type", plugin.getClaimReporter().getTypeDisplay(grant.getGrantType()));
-            ph.put("count", String.valueOf(count));
-            ph.put("remaining", String.valueOf(grant.getRemaining()));
-            ph.put("expire", dateFormat.format(new Date(grant.getExpireAt() * 1000L)));
-            target.sendMessage(IString.color(
-                    plugin.getLanguageManager().getMessage("claim.grant-notify-line", ph)));
-        }
-        for (String line : plugin.getLanguageManager().getMessageList("claim.grant-notify-guide")) {
-            target.sendMessage(IString.color(line));
-        }
+        Tasks.atEntityNow(plugin, target, () -> {
+            for (ClaimGrant grant : granted) {
+                Map<String, String> ph = new HashMap<>();
+                ph.put("type", plugin.getClaimReporter().getTypeDisplay(grant.getGrantType()));
+                ph.put("count", String.valueOf(count));
+                ph.put("remaining", String.valueOf(grant.getRemaining()));
+                ph.put("expire", dateFormat.format(new Date(grant.getExpireAt() * 1000L)));
+                target.sendMessage(IString.color(
+                        plugin.getLanguageManager().getMessage("claim.grant-notify-line", ph)));
+            }
+            for (String line : plugin.getLanguageManager().getMessageList("claim.grant-notify-guide")) {
+                target.sendMessage(IString.color(line));
+            }
 
-        String firstType = granted.get(0).getGrantType();
-        ClaimMenuInterface.sendOpenButton(plugin, target, firstType);
-        VersionCompat.sendTitle(target, IString.color(plugin.getLanguageManager().getMessage("claim.grant-title")),
-                IString.color(plugin.getLanguageManager().getMessage("claim.grant-subtitle")), 10, 60, 20);
+            String firstType = granted.get(0).getGrantType();
+            ClaimMenuInterface.sendOpenButton(plugin, target, firstType);
+            VersionCompat.sendTitle(target, IString.color(plugin.getLanguageManager().getMessage("claim.grant-title")),
+                    IString.color(plugin.getLanguageManager().getMessage("claim.grant-subtitle")), 10, 60, 20);
 
-        if (plugin.getConfigManager().isClaimAutoOpenOnGrant() && ClaimMenuInterface.isIdle(target)) {
-            ClaimMenuInterface.open(plugin, target, firstType, 0);
-        }
+            if (plugin.getConfigManager().isClaimAutoOpenOnGrant() && ClaimMenuInterface.isIdle(target)) {
+                ClaimMenuInterface.open(plugin, target, firstType, 0);
+            }
+        });
     }
 
     /**
@@ -558,12 +561,12 @@ public class ClaimCommands implements CommandExecutor {
             type = null;
         }
 
-        new BukkitRunnable() {
+        IScheduler.runAsync(plugin, new Runnable() {
             @Override
             public void run() {
                 final int deleted = plugin.getClaimManager().revoke(rawName, type);
 
-                runSync(new Runnable() {
+                runSync(sender, new Runnable() {
                     @Override
                     public void run() {
                         Map<String, String> ph = new HashMap<>();
@@ -575,7 +578,7 @@ public class ClaimCommands implements CommandExecutor {
                     }
                 });
             }
-        }.runTaskAsynchronously(plugin);
+        });
     }
 
     /**
@@ -658,13 +661,13 @@ public class ClaimCommands implements CommandExecutor {
 
         final int pageSize = plugin.getConfigManager().getPageSize();
 
-        new BukkitRunnable() {
+        IScheduler.runAsync(plugin, new Runnable() {
             @Override
             public void run() {
                 final int total = plugin.getClaimManager().countLogs(playerName);
                 final List<ClaimLog> logs = plugin.getClaimManager().getLogs(playerName, page, pageSize);
 
-                runSync(new Runnable() {
+                runSync(sender, new Runnable() {
                     @Override
                     public void run() {
                         if (logs.isEmpty()) {
@@ -698,7 +701,7 @@ public class ClaimCommands implements CommandExecutor {
                     }
                 });
             }
-        }.runTaskAsynchronously(plugin);
+        });
     }
 
     // ==================== 工具方法 ====================
@@ -862,11 +865,16 @@ public class ClaimCommands implements CommandExecutor {
     }
 
     /**
-     * 将任务调度回主线程执行
+     * 将任务调度回主线程执行（Folia 上玩家回到自己的线程，控制台回全局线程）
      *
+     * @param sender   命令发送者
      * @param runnable 待执行任务
      */
-    private void runSync(Runnable runnable) {
-        Bukkit.getScheduler().runTask(plugin, runnable);
+    private void runSync(CommandSender sender, Runnable runnable) {
+        if (sender instanceof Player) {
+            IScheduler.runAtEntity(plugin, (Player) sender, runnable);
+        } else {
+            IScheduler.runGlobal(plugin, runnable);
+        }
     }
 }

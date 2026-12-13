@@ -15,7 +15,8 @@ import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.Plugin;
-import org.bukkit.scheduler.BukkitRunnable;
+import com.flameforge.seekinventory.util.Tasks;
+import pers.tany.yukinoaapi.interfacepart.scheduler.IScheduler;
 import pers.tany.yukinoaapi.interfacepart.inventory.IInventory;
 import pers.tany.yukinoaapi.interfacepart.item.IItem;
 import pers.tany.yukinoaapi.interfacepart.other.IRandom;
@@ -58,7 +59,7 @@ public class OnlineInterface implements InventoryHolder {
     private final Player target;
 
     /** 同步任务ID */
-    private int syncTaskId = -1;
+    private IScheduler.Task syncTask;
 
     /** 占位符物品 - 橙色玻璃板 */
     private ItemStack placeholderItem;
@@ -215,21 +216,16 @@ public class OnlineInterface implements InventoryHolder {
      * 启动同步任务
      */
     private void startSyncTask() {
-        syncTaskId = new BukkitRunnable() {
-            @Override
-            public void run() {
-                syncInventoryFromPlayer();
-            }
-        }.runTaskTimerAsynchronously(plugin, 5, 5).getTaskId();
+        syncTask = IScheduler.runAsyncTimer(plugin, task -> syncInventoryFromPlayer(), 5, 5);
     }
 
     /**
      * 停止同步任务
      */
     private void stopSyncTask() {
-        if (syncTaskId != -1) {
-            Bukkit.getScheduler().cancelTask(syncTaskId);
-            syncTaskId = -1;
+        if (syncTask != null) {
+            syncTask.cancel();
+            syncTask = null;
         }
     }
 
@@ -256,12 +252,7 @@ public class OnlineInterface implements InventoryHolder {
         // 暂停同步，执行编辑，然后恢复同步
         stopSyncTask();
 
-        new BukkitRunnable() {
-            @Override
-            public void run() {
-                syncInventoryToPlayer();
-            }
-        }.runTask(plugin);
+        IScheduler.runAtEntity(plugin, target, this::syncInventoryToPlayer);
 
         startSyncTask();
     }
@@ -281,23 +272,23 @@ public class OnlineInterface implements InventoryHolder {
      * @param evt 退出事件
      */
     private void handlePlayerQuit(PlayerQuitEvent evt) {
-        viewer.closeInventory();
+        // 下线事件在目标玩家的线程上，Folia 上查看者可能在别的区域
+        Tasks.atEntityNow(plugin, viewer, () -> {
+            viewer.closeInventory();
 
-        Map<String, String> placeholders = new HashMap<>();
-        placeholders.put("player", target.getName());
-        viewer.sendMessage(IString.color(plugin.getLanguageManager().getMessage("gui.target-offline", placeholders)));
+            Map<String, String> placeholders = new HashMap<>();
+            placeholders.put("player", target.getName());
+            viewer.sendMessage(IString.color(plugin.getLanguageManager().getMessage("gui.target-offline", placeholders)));
+        });
 
         // 延迟打开离线背包
-        new BukkitRunnable() {
-            @Override
-            public void run() {
-                if (!viewer.isOnline()) {
-                    return;
-                }
-                OfflineInterface offlineInterface = new OfflineInterface(viewer, Bukkit.getOfflinePlayer(target.getName()), plugin);
-                offlineInterface.open();
+        IScheduler.runAtEntityLater(plugin, viewer, () -> {
+            if (!viewer.isOnline()) {
+                return;
             }
-        }.runTaskLater(plugin, 10);
+            OfflineInterface offlineInterface = new OfflineInterface(viewer, Bukkit.getOfflinePlayer(target.getName()), plugin);
+            offlineInterface.open();
+        }, 10);
     }
 
     /**

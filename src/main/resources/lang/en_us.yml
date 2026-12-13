@@ -43,6 +43,7 @@ database:
 plugin:
   enabled: "§7[§bSeekInventory§7] §aPlugin enabled"
   disabled: "§7[§bSeekInventory§7] §7Plugin disabled"
+  scheduler-missing: "§7[§bSeekInventory§7] §cYukiNoaAPI 3.6.0 or later is required. The installed version is too old, so the plugin has been disabled."
 
 # ========================================
 # Snapshot Messages

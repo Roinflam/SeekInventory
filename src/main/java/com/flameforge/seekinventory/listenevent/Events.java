@@ -10,7 +10,7 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.inventory.ItemStack;
-import org.bukkit.scheduler.BukkitRunnable;
+import pers.tany.yukinoaapi.interfacepart.scheduler.IScheduler;
 import pers.tany.yukinoaapi.interfacepart.other.IString;
 
 import java.util.HashMap;
@@ -51,7 +51,7 @@ public class Events implements Listener {
             return;
         }
         final Player player = evt.getPlayer();
-        new BukkitRunnable() {
+        IScheduler.runAtEntityLater(plugin, player, new Runnable() {
             @Override
             public void run() {
                 if (!player.isOnline()) {
@@ -75,14 +75,14 @@ public class Events implements Listener {
                         plugin.getLanguageManager().getMessage("claim.join-reminder", placeholders)));
                 ClaimMenuInterface.sendOpenButton(plugin, player, grants.get(0).getGrantType());
             }
-        }.runTaskLater(plugin, 60L);
+        }, 60L);
     }
 
     @EventHandler
     private void onPlayerJoin(PlayerJoinEvent evt) {
         Player player = evt.getPlayer();
 
-        new BukkitRunnable() {
+        Runnable sync = new Runnable() {
             @Override
             public void run() {
                 // 同步离线背包编辑
@@ -107,7 +107,13 @@ public class Events implements Listener {
                     plugin.sendMessage(plugin.getLanguageManager().getMessage("offline.sync-enderchest-success", placeholders));
                 }
             }
-        }.runTaskAsynchronously(plugin);
+        };
+        // 写回的是这名玩家的背包，Folia 上要在他自己的线程里做
+        if (IScheduler.isFolia()) {
+            IScheduler.runAtEntity(plugin, player, sync);
+        } else {
+            IScheduler.runAsync(plugin, sync);
+        }
     }
 
     /**

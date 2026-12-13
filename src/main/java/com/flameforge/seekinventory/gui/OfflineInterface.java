@@ -18,7 +18,7 @@ import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.Plugin;
-import org.bukkit.scheduler.BukkitRunnable;
+import pers.tany.yukinoaapi.interfacepart.scheduler.IScheduler;
 import pers.tany.yukinoaapi.interfacepart.item.IItem;
 import pers.tany.yukinoaapi.interfacepart.other.IRandom;
 import pers.tany.yukinoaapi.interfacepart.other.IString;
@@ -168,30 +168,27 @@ public class OfflineInterface implements InventoryHolder {
 
     // 界面下一 tick 才真正打开。这期间查看者下线、目标又上线、或打开被别的插件取消，都要撤掉登记，否则目标会一直被拦在服外
     public void open() {
-        new BukkitRunnable() {
-            @Override
-            public void run() {
-                OfflineInterface self = OfflineInterface.this;
-                UUID viewerId = viewer.getUniqueId();
-                if (ACTIVE_GUIS.get(viewerId) != self) {
-                    return;
-                }
-                if (!viewer.isOnline()) {
-                    ACTIVE_GUIS.remove(viewerId, self);
-                    return;
-                }
-                Player online = onlineTarget();
-                if (online != null) {
-                    ACTIVE_GUIS.remove(viewerId, self);
-                    viewer.openInventory(new OnlineInterface(viewer, online, plugin).getInventory());
-                    return;
-                }
-                viewer.openInventory(inventory);
-                if (viewer.getOpenInventory().getTopInventory().getHolder() != self) {
-                    ACTIVE_GUIS.remove(viewerId, self);
-                }
+        IScheduler.runAtEntity(plugin, viewer, () -> {
+            OfflineInterface self = OfflineInterface.this;
+            UUID viewerId = viewer.getUniqueId();
+            if (ACTIVE_GUIS.get(viewerId) != self) {
+                return;
             }
-        }.runTask(plugin);
+            if (!viewer.isOnline()) {
+                ACTIVE_GUIS.remove(viewerId, self);
+                return;
+            }
+            Player online = onlineTarget();
+            if (online != null) {
+                ACTIVE_GUIS.remove(viewerId, self);
+                viewer.openInventory(new OnlineInterface(viewer, online, plugin).getInventory());
+                return;
+            }
+            viewer.openInventory(inventory);
+            if (viewer.getOpenInventory().getTopInventory().getHolder() != self) {
+                ACTIVE_GUIS.remove(viewerId, self);
+            }
+        });
     }
 
     private Player onlineTarget() {

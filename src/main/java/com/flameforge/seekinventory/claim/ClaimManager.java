@@ -6,7 +6,7 @@ import com.flameforge.seekinventory.database.DatabaseManager;
 import org.bukkit.Bukkit;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
-import org.bukkit.scheduler.BukkitRunnable;
+import pers.tany.yukinoaapi.interfacepart.scheduler.IScheduler;
 import pers.tany.yukinoaapi.interfacepart.item.IItem;
 import pers.tany.yukinoaapi.interfacepart.serializer.ISerializer;
 
@@ -470,13 +470,13 @@ public class ClaimManager {
         // 异步落库：先写已领取槽位（防重复的关键），再更新额度
         // 关服流程中无法调度任务，此时退化为同步写入，确保扣减不丢失
         if (plugin.isEnabled()) {
-            new BukkitRunnable() {
+            IScheduler.runAsync(plugin, new Runnable() {
                 @Override
                 public void run() {
                     persistTaken(playerName, snapshotId, slot, takenAt);
                     persistRemaining(playerName, type, remainingAfter);
                 }
-            }.runTaskAsynchronously(plugin);
+            });
         } else {
             persistTaken(playerName, snapshotId, slot, takenAt);
             persistRemaining(playerName, type, remainingAfter);

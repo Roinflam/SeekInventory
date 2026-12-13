@@ -18,7 +18,8 @@ import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.Plugin;
-import org.bukkit.scheduler.BukkitRunnable;
+import com.flameforge.seekinventory.util.Tasks;
+import pers.tany.yukinoaapi.interfacepart.scheduler.IScheduler;
 import pers.tany.yukinoaapi.interfacepart.other.IRandom;
 import pers.tany.yukinoaapi.interfacepart.other.IString;
 import pers.tany.yukinoaapi.realizationpart.builder.ItemBuilder;
@@ -78,7 +79,7 @@ public class OnlineCuriosInterface implements InventoryHolder {
     /** 已安排了下一 tick 写回，期间暂停刷新 */
     private boolean writePending;
 
-    private int syncTaskId = -1;
+    private IScheduler.Task syncTask;
 
     public static void registerListener(Plugin plugin) {
         if (!registered) {
@@ -226,20 +227,17 @@ public class OnlineCuriosInterface implements InventoryHolder {
     }
 
     private void startSyncTask() {
-        syncTaskId = new BukkitRunnable() {
-            @Override
-            public void run() {
-                if (!writePending) {
-                    refresh();
-                }
+        syncTask = IScheduler.runAtEntityTimer(plugin, target, task -> {
+            if (!writePending) {
+                refresh();
             }
-        }.runTaskTimer(plugin, SYNC_INTERVAL, SYNC_INTERVAL).getTaskId();
+        }, SYNC_INTERVAL, SYNC_INTERVAL);
     }
 
     private void stopSyncTask() {
-        if (syncTaskId != -1) {
-            Bukkit.getScheduler().cancelTask(syncTaskId);
-            syncTaskId = -1;
+        if (syncTask != null) {
+            syncTask.cancel();
+            syncTask = null;
         }
     }
 
@@ -251,7 +249,7 @@ public class OnlineCuriosInterface implements InventoryHolder {
             return;
         }
         writePending = true;
-        Bukkit.getScheduler().runTask(plugin, new Runnable() {
+        IScheduler.runAtEntity(plugin, target, new Runnable() {
             @Override
             public void run() {
                 writePending = false;
@@ -357,10 +355,12 @@ public class OnlineCuriosInterface implements InventoryHolder {
     }
 
     private void handleTargetQuit() {
-        Map<String, String> ph = new HashMap<>();
-        ph.put("player", target.getName());
-        viewer.sendMessage(IString.color(plugin.getLanguageManager().getMessage("gui.target-offline-curios", ph)));
-        viewer.closeInventory();
+        Tasks.atEntityNow(plugin, viewer, () -> {
+            Map<String, String> ph = new HashMap<>();
+            ph.put("player", target.getName());
+            viewer.sendMessage(IString.color(plugin.getLanguageManager().getMessage("gui.target-offline-curios", ph)));
+            viewer.closeInventory();
+        });
     }
 
     private String msg(String key) {

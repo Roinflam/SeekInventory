@@ -8,7 +8,7 @@ import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.ConsoleCommandSender;
 import org.bukkit.entity.Player;
-import org.bukkit.scheduler.BukkitRunnable;
+import pers.tany.yukinoaapi.interfacepart.scheduler.IScheduler;
 import com.flameforge.seekinventory.gui.OnlineInterface;
 import pers.tany.yukinoaapi.interfacepart.inventory.IInventory;
 import pers.tany.yukinoaapi.interfacepart.other.IString;
@@ -39,12 +39,12 @@ public class Inv implements CommandExecutor {
 
     @Override
     public boolean onCommand(CommandSender sender, Command cmd, String label, String[] args) {
-        new BukkitRunnable() {
+        IScheduler.runAsync(plugin, new Runnable() {
             @Override
             public void run() {
                 handleInvCommand(sender, args);
             }
-        }.runTaskAsynchronously(plugin);
+        });
         return true;
     }
 

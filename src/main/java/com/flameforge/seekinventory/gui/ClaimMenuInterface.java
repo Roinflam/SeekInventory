@@ -21,7 +21,7 @@ import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.Plugin;
-import org.bukkit.scheduler.BukkitRunnable;
+import pers.tany.yukinoaapi.interfacepart.scheduler.IScheduler;
 import pers.tany.yukinoaapi.interfacepart.jsonText.IBungee;
 import pers.tany.yukinoaapi.interfacepart.other.IRandom;
 import pers.tany.yukinoaapi.interfacepart.other.IString;
@@ -119,7 +119,7 @@ public class ClaimMenuInterface implements InventoryHolder {
             return;
         }
 
-        new BukkitRunnable() {
+        IScheduler.runAsync(plugin, new Runnable() {
             @Override
             public void run() {
                 final List<ClaimManager.SnapshotEntry> list =
@@ -127,7 +127,7 @@ public class ClaimMenuInterface implements InventoryHolder {
                 final Map<Long, Integer> taken =
                         plugin.getClaimManager().countTakenBySnapshot(player.getName());
 
-                Bukkit.getScheduler().runTask(plugin, new Runnable() {
+                IScheduler.runAtEntity(plugin, player, new Runnable() {
                     @Override
                     public void run() {
                         if (!player.isOnline()) {
@@ -148,7 +148,7 @@ public class ClaimMenuInterface implements InventoryHolder {
                     }
                 });
             }
-        }.runTaskAsynchronously(plugin);
+        });
     }
 
     /**
@@ -163,7 +163,7 @@ public class ClaimMenuInterface implements InventoryHolder {
      */
     public static void openSnapshot(final SeekInventory plugin, final Player player, final String type,
                                     final long snapshotId, final boolean backToMenu, final int menuPage) {
-        new BukkitRunnable() {
+        IScheduler.runAsync(plugin, new Runnable() {
             @Override
             public void run() {
                 final ClaimManager.SnapshotEntry entry = plugin.getClaimManager().getSnapshotById(snapshotId);
@@ -172,7 +172,7 @@ public class ClaimMenuInterface implements InventoryHolder {
                 if (entry == null
                         || !entry.getPlayerName().equalsIgnoreCase(player.getName())
                         || !entry.getType().equals(type)) {
-                    Bukkit.getScheduler().runTask(plugin, new Runnable() {
+                    IScheduler.runAtEntity(plugin, player, new Runnable() {
                         @Override
                         public void run() {
                             ClaimMenuInterface menu = ACTIVE_GUIS.get(player.getUniqueId());
@@ -189,7 +189,7 @@ public class ClaimMenuInterface implements InventoryHolder {
                 final LinkedHashMap<Integer, ItemStack> items = plugin.getClaimManager().parseSnapshotItems(entry);
                 final Set<Integer> taken = plugin.getClaimManager().loadTakenSlots(player.getName(), snapshotId);
 
-                Bukkit.getScheduler().runTask(plugin, new Runnable() {
+                IScheduler.runAtEntity(plugin, player, new Runnable() {
                     @Override
                     public void run() {
                         if (!player.isOnline()) {
@@ -222,7 +222,7 @@ public class ClaimMenuInterface implements InventoryHolder {
                     }
                 });
             }
-        }.runTaskAsynchronously(plugin);
+        });
     }
 
     /**
