@@ -29,6 +29,7 @@ import com.flameforge.seekinventory.config.ConfigManager;
 import com.flameforge.seekinventory.config.DataManager;
 import com.flameforge.seekinventory.config.LanguageManager;
 import com.flameforge.seekinventory.listenevent.Events;
+import com.flameforge.seekinventory.util.PlayerDataFiles;
 import pers.tany.yukinoaapi.interfacepart.other.IString;
 import pers.tany.yukinoaapi.interfacepart.register.IRegister;
 import pers.tany.yukinoaapi.interfacepart.scheduler.IScheduler;
@@ -148,6 +149,16 @@ public class SeekInventory extends JavaPlugin {
 
         configManager = new ConfigManager(this);
         configManager.loadConfig();
+
+        PlayerDataFiles.init();
+        sendMessage(languageManager.getMessage("console.player-data-folder", "folder", PlayerDataFiles.folder().getPath()));
+        int staleFiles = PlayerDataFiles.countStaleLegacyFiles();
+        if (staleFiles > 0) {
+            Map<String, String> placeholders = new HashMap<>();
+            placeholders.put("folder", PlayerDataFiles.legacyFolder().getPath());
+            placeholders.put("count", String.valueOf(staleFiles));
+            sendWarning(languageManager.getMessage("console.stale-legacy-player-data", placeholders));
+        }
 
         dataManager = new DataManager(this);
         dataManager.initialize();

@@ -91,12 +91,8 @@ public class Events implements Listener {
                 }
             }
         };
-        // 写回的是这名玩家的背包，Folia 上要在他自己的线程里做
-        if (IScheduler.isFolia()) {
-            IScheduler.runAtEntity(plugin, player, sync);
-        } else {
-            IScheduler.runAsync(plugin, sync);
-        }
+        // 写回的是这名玩家的背包，要在他自己的线程（普通服务端即主线程）里做
+        IScheduler.runAtEntity(plugin, player, sync);
     }
 
     private void syncInventory(Player player, ConcurrentHashMap<Integer, ItemStack> invData) {

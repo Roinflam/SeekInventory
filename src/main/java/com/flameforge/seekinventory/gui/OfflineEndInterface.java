@@ -1,6 +1,7 @@
 package com.flameforge.seekinventory.gui;
 
 import com.flameforge.seekinventory.SeekInventory;
+import com.flameforge.seekinventory.util.PlayerDataFiles;
 import de.tr7zw.nbtapi.*;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
@@ -55,6 +56,8 @@ public class OfflineEndInterface implements InventoryHolder {
     // 有物品读不出来时整份只读，关界面也不写回，免得把读不出的和没读到的物品一起覆盖掉
     private boolean loadFailed = false;
 
+    private String readOnlyKey = "offline.read-only-view";
+
     // 同一名玩家已有别人开着离线末影箱时只读，两份各自整份写回会互相覆盖、多出物品
     private boolean viewOnly = false;
 
@@ -96,14 +99,16 @@ public class OfflineEndInterface implements InventoryHolder {
 
         this.inventory = Bukkit.createInventory(this, 27, IString.color(title));
 
-        File playerDataFolder = new File(plugin.getDataFolder().getParentFile().getParentFile(), "world/playerdata/");
-        playerData = new File(playerDataFolder, offlinePlayer.getUniqueId().toString() + ".dat");
+        playerData = PlayerDataFiles.file(offlinePlayer.getUniqueId());
 
         // 服务端那边上一个离线界面没关就又开了新的：旧界面关闭时序号对不上不会写回，拿走的物品会多出一份，所以先写回再读
-        OfflineEndInterface previous = ACTIVE_GUIS.remove(viewer.getUniqueId());
+        OfflineEndInterface previous = ACTIVE_GUIS.get(viewer.getUniqueId());
         if (previous != null && !previous.loadFailed && !previous.viewOnly
                 && viewer.getOpenInventory().getTopInventory().getHolder() == previous) {
             previous.saveEnderChestData();
+        }
+        if (previous != null) {
+            ACTIVE_GUIS.remove(viewer.getUniqueId(), previous);
         }
 
         loadEnderChestData();
@@ -164,13 +169,31 @@ public class OfflineEndInterface implements InventoryHolder {
             return;
         }
 
+        if (!playerData.isFile()) {
+            loadFailed = true;
+            readOnlyKey = "offline.no-data-file";
+            Map<String, String> placeholders = new HashMap<>();
+            placeholders.put("player", offlinePlayer.getName());
+            placeholders.put("file", playerData.getPath());
+            String message = plugin.getLanguageManager().getMessage("offline.no-data-file", placeholders);
+            plugin.sendWarning(message);
+            viewer.sendMessage(IString.color(message));
+            return;
+        }
+
         try {
             NBTFile nbtFile = new NBTFile(playerData);
+            if (PlayerDataFiles.isOutdated(nbtFile)) {
+                loadFailed = true;
+                readOnlyKey = "offline.outdated-read-only";
+                viewer.sendMessage(IString.color(plugin.getLanguageManager().getMessage(readOnlyKey, "player", offlinePlayer.getName())));
+            }
 
             for (NBTCompound nbtCompound : nbtFile.getCompoundList("EnderItems")) {
                 int index = nbtCompound.getInteger("Slot");
                 ItemStack itemStack = NBTItem.convertNBTtoItem(nbtCompound);
-                if (itemStack == null) {
+                // 卸掉的模组物品在新版 NBT-API 里读出来是空气，不当成读取失败的话关界面写回时就被删了
+                if (IItem.isEmpty(itemStack)) {
                     throw new IllegalStateException("slot " + nbtCompound.getInteger("Slot") + " unreadable");
                 }
                 inventory.setItem(index, itemStack);
@@ -188,7 +211,10 @@ public class OfflineEndInterface implements InventoryHolder {
     private void handleClick(InventoryClickEvent evt) {
         if (loadFailed) {
             evt.setCancelled(true);
-            viewer.sendMessage(IString.color(plugin.getLanguageManager().getMessage("offline.read-only-view")));
+            Map<String, String> placeholders = new HashMap<>();
+            placeholders.put("player", offlinePlayer.getName());
+            placeholders.put("file", playerData.getPath());
+            viewer.sendMessage(IString.color(plugin.getLanguageManager().getMessage(readOnlyKey, placeholders)));
             return;
         }
         if (viewOnly) {
@@ -222,20 +248,21 @@ public class OfflineEndInterface implements InventoryHolder {
             return;
         }
         try {
-            NBTFile nbtFile = new NBTFile(playerData);
-            NBTCompoundList nbtListCompounds = nbtFile.getCompoundList("EnderItems");
-            nbtListCompounds.clear();
+            PlayerDataFiles.edit(playerData, nbtFile -> {
+                NBTCompoundList nbtListCompounds = nbtFile.getCompoundList("EnderItems");
+                nbtListCompounds.clear();
 
-            for (int i = 0; i < 27; i++) {
-                ItemStack itemStack = inventory.getItem(i);
-                if (!IItem.isEmpty(itemStack)) {
-                    NBTCompound nbtCompound = new NBTContainer(IItem.getItemNBT(itemStack));
-                    nbtCompound.setInteger("Slot", i);
-                    nbtListCompounds.addCompound(nbtCompound);
+                for (int i = 0; i < 27; i++) {
+                    ItemStack itemStack = inventory.getItem(i);
+                    if (!IItem.isEmpty(itemStack)) {
+                        NBTCompound nbtCompound = new NBTContainer(IItem.getItemNBT(itemStack));
+                        nbtCompound.setInteger("Slot", i);
+                        nbtListCompounds.addCompound(nbtCompound);
+                    }
                 }
-            }
-
-            nbtFile.save();
+                return true;
+            });
+            offlineEndInv.remove(offlinePlayer.getName());
 
             Map<String, String> placeholders = new HashMap<>();
             placeholders.put("player", offlinePlayer.getName());
@@ -258,6 +285,15 @@ public class OfflineEndInterface implements InventoryHolder {
 
     public String getSerial() {
         return serial;
+    }
+
+    public static boolean isEditing(UUID target) {
+        for (OfflineEndInterface gui : ACTIVE_GUIS.values()) {
+            if (gui.offlinePlayer.getUniqueId().equals(target)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public Player getViewer() {
@@ -308,9 +344,10 @@ public class OfflineEndInterface implements InventoryHolder {
             if (gui != null) {
                 // 通过 serial 比对确认是同一个 GUI
                 OfflineEndInterface holder = (OfflineEndInterface) evt.getInventory().getHolder();
+                // 写完再解除登记：解除之后目标就能进服，进服时读到的得是写好的存档
                 if (holder.getSerial().equals(gui.getSerial())) {
-                    ACTIVE_GUIS.remove(uuid);
                     gui.handleClose(evt);
+                    ACTIVE_GUIS.remove(uuid, gui);
                 }
             }
         }

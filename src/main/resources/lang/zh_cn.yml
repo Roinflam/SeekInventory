@@ -24,6 +24,8 @@ console:
   config-version-changed: "§e[SeekInventory] 主版本变化 ({old} → {new})，覆盖配置文件"
   config-updated: "§a[SeekInventory] 配置文件已更新到新版本"
   config-version-parse-failed: "§e[SeekInventory] 无法解析版本号: {version}"
+  player-data-folder: "§7[§b背包查看§7] §7离线玩家存档目录：§e{folder}"
+  stale-legacy-player-data: "§7[§b背包查看§7] §e{folder} 中有 {count} 个玩家存档文件。当前服务端从 players/data 读取玩家数据，不再读取该目录。本插件此前的版本在此服务端上做的离线编辑可能写入了该目录，其中的物品不会回到玩家身上，请核对后自行处理"
 
 # ========================================
 # 配置消息
@@ -97,6 +99,9 @@ offline:
   sync-enderchest-success: "§7[§b背包查看§7] §a已同步玩家 {player} 的离线末影箱编辑"
   sync-inventory-slot-failed: "§7[§b背包查看§7] §c同步背包槽位 {slot} 失败: {error}"
   sync-enderchest-slot-failed: "§7[§b背包查看§7] §c同步末影箱槽位 {slot} 失败: {error}"
+  no-data-file: "§7[§b背包查看§7] §c未找到玩家 {player} 的存档文件（{file}），本次只能查看，不能修改"
+  outdated-read-only: "§7[§b背包查看§7] §c玩家 {player} 的存档仍是旧版本服务端的格式，需该玩家进服一次后才能离线修改，本次只能查看"
+  editing-skip-delete: "§7[§b背包查看§7] §e玩家 {player} 的离线数据正在被编辑，已跳过，请在编辑界面关闭后重试"
 
 # ========================================
 # GUI 消息

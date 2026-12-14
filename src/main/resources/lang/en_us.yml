@@ -24,6 +24,8 @@ console:
   config-version-changed: "§e[SeekInventory] Major version change ({old} → {new}), overwriting config files"
   config-updated: "§a[SeekInventory] Config files updated to new version"
   config-version-parse-failed: "§e[SeekInventory] Unable to parse version number: {version}"
+  player-data-folder: "§7[§bSeekInventory§7] §7Offline player data folder: §e{folder}"
+  stale-legacy-player-data: "§7[§bSeekInventory§7] §e{folder} contains {count} player data files. This server reads player data from players/data and no longer reads that folder. Offline edits made on this server with earlier versions of this plugin may have been written there, and those items will not reach the players. Please review and handle these files manually"
 
 # ========================================
 # Configuration Messages
@@ -97,6 +99,9 @@ offline:
   sync-enderchest-success: "§7[§bSeekInventory§7] §aSynced player {player}'s offline ender chest edits"
   sync-inventory-slot-failed: "§7[§bSeekInventory§7] §cFailed to sync inventory slot {slot}: {error}"
   sync-enderchest-slot-failed: "§7[§bSeekInventory§7] §cFailed to sync ender chest slot {slot}: {error}"
+  no-data-file: "§7[§bSeekInventory§7] §cNo data file was found for player {player} ({file}), so it can be viewed but not changed"
+  outdated-read-only: "§7[§bSeekInventory§7] §cPlayer {player}'s data was saved by an older server version. It can be changed offline after the player joins once; for now it can only be viewed"
+  editing-skip-delete: "§7[§bSeekInventory§7] §ePlayer {player}'s offline data is currently being edited and was skipped. Please try again after the editor is closed"
 
 # ========================================
 # GUI Messages

@@ -6,6 +6,7 @@ import org.bukkit.configuration.file.YamlConfiguration;
 import pers.tany.yukinoaapi.interfacepart.configuration.IConfig;
 
 import java.io.File;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
@@ -67,16 +68,33 @@ public class LanguageManager {
         this.langConfig = targetLangConfig;
 
         try {
-            InputStream defStream = plugin.getResource("lang/" + DEFAULT_LANGUAGE + ".yml");
-            if (defStream != null) {
-                FileConfiguration defConfig = YamlConfiguration.loadConfiguration(
-                        new InputStreamReader(defStream, StandardCharsets.UTF_8));
+            // 小版本新增的键在服主已有的语言文件里没有，先回退到 jar 里同语言的那份，再回退英文
+            FileConfiguration defConfig = loadBundled(DEFAULT_LANGUAGE);
+            FileConfiguration sameLang = DEFAULT_LANGUAGE.equals(currentLanguage) ? null : loadBundled(currentLanguage);
+            if (sameLang != null) {
+                if (defConfig != null) {
+                    sameLang.setDefaults(defConfig);
+                }
+                defConfig = sameLang;
+            }
+            if (defConfig != null) {
                 langConfig.setDefaults(defConfig);
-                defStream.close();
             }
         } catch (Exception e) {
             plugin.getServer().getConsoleSender().sendMessage(
                     "§e[SeekInventory] Failed to load default language backup: " + e.getMessage());
+        }
+    }
+
+    private FileConfiguration loadBundled(String language) throws IOException {
+        InputStream stream = plugin.getResource("lang/" + language + ".yml");
+        if (stream == null) {
+            return null;
+        }
+        try {
+            return YamlConfiguration.loadConfiguration(new InputStreamReader(stream, StandardCharsets.UTF_8));
+        } finally {
+            stream.close();
         }
     }
 

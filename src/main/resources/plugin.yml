@@ -1,6 +1,6 @@
 name: SeekInventory
 main: com.flameforge.seekinventory.SeekInventory
-version: '2.2.0'
+version: '2.3.0'
 author: Roinflam
 description: 查看和管理玩家背包/末影箱/饰品栏，支持历史快照与自助领取（SQLite版）
 depend: [ YukiNoaAPI, NBTAPI ]

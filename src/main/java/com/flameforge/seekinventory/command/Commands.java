@@ -8,6 +8,7 @@ import com.flameforge.seekinventory.gui.OfflineEndInterface;
 import com.flameforge.seekinventory.gui.OfflineInterface;
 import com.flameforge.seekinventory.gui.OnlineCuriosInterface;
 import com.flameforge.seekinventory.gui.OnlineEndInterface;
+import com.flameforge.seekinventory.util.PlayerDataFiles;
 import de.tr7zw.nbtapi.*;
 import org.bukkit.Bukkit;
 import org.bukkit.OfflinePlayer;
@@ -340,13 +341,28 @@ public class Commands implements CommandExecutor {
     }
 
     private void searchOfflinePlayer(Player player, OfflinePlayer offlinePlayer, ItemStack itemStack, boolean exactMatch) {
-        File playerDataFolder = new File(plugin.getDataFolder().getParentFile().getParentFile(), "world/playerdata/");
-        File playerData = new File(playerDataFolder, offlinePlayer.getUniqueId().toString() + ".dat");
+        File playerData = PlayerDataFiles.file(offlinePlayer.getUniqueId());
+        if (!playerData.isFile()) {
+            return;
+        }
 
         try {
             NBTFile nbtFile = new NBTFile(playerData);
 
+            List<NBTCompound> invItems = new ArrayList<>();
             for (NBTCompound nbtCompound : nbtFile.getCompoundList("Inventory")) {
+                invItems.add(nbtCompound);
+            }
+            if (PlayerDataFiles.usesEquipmentCompound(nbtFile) && nbtFile.hasKey("equipment")) {
+                NBTCompound equipment = nbtFile.getCompound("equipment");
+                for (String key : PlayerDataFiles.EQUIPMENT_KEYS) {
+                    if (equipment.hasKey(key)) {
+                        invItems.add(equipment.getCompound(key));
+                    }
+                }
+            }
+
+            for (NBTCompound nbtCompound : invItems) {
                 ItemStack foundItem = readOfflineItem(nbtCompound, offlinePlayer, false);
                 if (foundItem == null) {
                     continue;
@@ -387,12 +403,9 @@ public class Commands implements CommandExecutor {
         ItemStack itemStack = player.getInventory().getItemInHand();
         player.sendMessage(IString.color(plugin.getLanguageManager().getMessage("command.deleting")));
 
+        // 命令在异步线程里跑，在线玩家的背包要回到他自己的线程上改
         for (Player p : Bukkit.getOnlinePlayers()) {
-            if (IScheduler.isFolia()) {
-                IScheduler.runAtEntity(plugin, p, () -> deleteOnlinePlayerItem(player, p, itemStack));
-            } else {
-                deleteOnlinePlayerItem(player, p, itemStack);
-            }
+            IScheduler.runAtEntity(plugin, p, () -> deleteOnlinePlayerItem(player, p, itemStack));
         }
 
         for (OfflinePlayer p : IPlayer.getOfflinePlayers()) {
@@ -418,25 +431,50 @@ public class Commands implements CommandExecutor {
     }
 
     private void deleteOfflinePlayerItem(Player player, OfflinePlayer offlinePlayer, ItemStack itemStack) {
-        File playerDataFolder = new File(plugin.getDataFolder().getParentFile().getParentFile(), "world/playerdata/");
-        File playerData = new File(playerDataFolder, offlinePlayer.getUniqueId().toString() + ".dat");
+        // 在线玩家上面已经删过，这里再写他的存档会被他下线时的保存盖掉
+        if (offlinePlayer.isOnline()) {
+            return;
+        }
+        // 开着的离线界面关闭时会整份写回，这里删掉的会被写回来
+        if (OfflineInterface.isEditing(offlinePlayer.getUniqueId()) || OfflineEndInterface.isEditing(offlinePlayer.getUniqueId())) {
+            player.sendMessage(IString.color(plugin.getLanguageManager().getMessage(
+                    "offline.editing-skip-delete", "player", offlinePlayer.getName())));
+            return;
+        }
+        File playerData = PlayerDataFiles.file(offlinePlayer.getUniqueId());
+        if (!playerData.isFile()) {
+            return;
+        }
 
+        int[] removed = new int[2];
         try {
-            NBTFile nbtFile = new NBTFile(playerData);
-            NBTCompoundList invList = nbtFile.getCompoundList("Inventory");
-            NBTCompoundList endList = nbtFile.getCompoundList("EnderItems");
-
-            int invRemoved = removeSimilar(invList, itemStack, offlinePlayer, false);
-            if (invRemoved > 0) {
-                player.sendMessage(IString.color(deletedMessage("command.deleted-offline-inv", offlinePlayer.getName(), invRemoved)));
-            }
-            int endRemoved = removeSimilar(endList, itemStack, offlinePlayer, true);
-            if (endRemoved > 0) {
-                player.sendMessage(IString.color(deletedMessage("command.deleted-offline-end", offlinePlayer.getName(), endRemoved)));
-            }
-
-            nbtFile.save();
+            // 只删条目、不写新物品，旧版本格式的存档也能删，剩下的物品进服时照常由服务端转换
+            PlayerDataFiles.edit(playerData, nbtFile -> {
+                removed[0] = removeSimilar(nbtFile.getCompoundList("Inventory"), itemStack, offlinePlayer, false);
+                if (PlayerDataFiles.usesEquipmentCompound(nbtFile) && nbtFile.hasKey("equipment")) {
+                    NBTCompound equipment = nbtFile.getCompound("equipment");
+                    for (String key : PlayerDataFiles.EQUIPMENT_KEYS) {
+                        if (!equipment.hasKey(key)) {
+                            continue;
+                        }
+                        ItemStack item = readOfflineItem(equipment.getCompound(key), offlinePlayer, false);
+                        if (item != null && item.isSimilar(itemStack)) {
+                            removed[0] += item.getAmount();
+                            equipment.removeKey(key);
+                        }
+                    }
+                }
+                removed[1] = removeSimilar(nbtFile.getCompoundList("EnderItems"), itemStack, offlinePlayer, true);
+                return removed[0] > 0 || removed[1] > 0;
+            });
         } catch (Exception ignored) {
+            return;
+        }
+        if (removed[0] > 0) {
+            player.sendMessage(IString.color(deletedMessage("command.deleted-offline-inv", offlinePlayer.getName(), removed[0])));
+        }
+        if (removed[1] > 0) {
+            player.sendMessage(IString.color(deletedMessage("command.deleted-offline-end", offlinePlayer.getName(), removed[1])));
         }
     }
 
