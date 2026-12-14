@@ -1,5 +1,3 @@
-// 文件：OfflineEndInterface.java
-// 路径：src/main/java/com/flameforge/seekinventory/gui/OfflineEndInterface.java
 package com.flameforge.seekinventory.gui;
 
 import com.flameforge.seekinventory.SeekInventory;
@@ -32,38 +30,26 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 离线玩家末影箱界面
- * 通过 NBT 读取离线玩家数据
- *
  * @author Tany天炎
  */
 public class OfflineEndInterface implements InventoryHolder {
 
-    /** 活跃GUI实例映射（查看者UUID -> GUI实例） */
     private static final Map<UUID, OfflineEndInterface> ACTIVE_GUIS = new ConcurrentHashMap<>();
 
-    /** 静态监听器是否已注册 */
     private static boolean registered = false;
 
-    /** 离线编辑缓存（玩家名 -> 末影箱数据） */
     public static ConcurrentHashMap<String, ConcurrentHashMap<Integer, ItemStack>> offlineEndInv = new ConcurrentHashMap<>();
 
-    /** 插件实例 */
     private final SeekInventory plugin;
 
-    /** 界面唯一标识 */
     private final String serial;
 
-    /** 末影箱界面 */
     private final Inventory inventory;
 
-    /** 查看者 */
     private final Player viewer;
 
-    /** 离线玩家 */
     private final OfflinePlayer offlinePlayer;
 
-    /** 玩家数据文件 */
     private final File playerData;
 
     // 有物品读不出来时整份只读，关界面也不写回，免得把读不出的和没读到的物品一起覆盖掉
@@ -72,11 +58,6 @@ public class OfflineEndInterface implements InventoryHolder {
     // 同一名玩家已有别人开着离线末影箱时只读，两份各自整份写回会互相覆盖、多出物品
     private boolean viewOnly = false;
 
-    /**
-     * 注册静态监听器（仅首次调用生效）
-     *
-     * @param plugin 插件实例
-     */
     public static void registerListener(Plugin plugin) {
         if (!registered) {
             Bukkit.getPluginManager().registerEvents(new GUIListener(), plugin);
@@ -84,9 +65,6 @@ public class OfflineEndInterface implements InventoryHolder {
         }
     }
 
-    /**
-     * 清理所有活跃实例并重置注册状态
-     */
     public static void cleanup() {
         ACTIVE_GUIS.clear();
         registered = false;
@@ -106,27 +84,18 @@ public class OfflineEndInterface implements InventoryHolder {
         }
     }
 
-    /**
-     * 构造函数
-     *
-     * @param viewer 查看者
-     * @param offlinePlayer 离线玩家
-     * @param plugin 插件实例
-     */
     public OfflineEndInterface(Player viewer, OfflinePlayer offlinePlayer, SeekInventory plugin) {
         this.plugin = plugin;
         this.viewer = viewer;
         this.offlinePlayer = offlinePlayer;
         this.serial = IRandom.createRandomString(8);
 
-        // 创建界面标题
         Map<String, String> placeholders = new HashMap<>();
         placeholders.put("player", offlinePlayer.getName());
         String title = plugin.getLanguageManager().getMessage("gui.offline-enderchest-title", placeholders);
 
         this.inventory = Bukkit.createInventory(this, 27, IString.color(title));
 
-        // 获取玩家数据文件路径
         File playerDataFolder = new File(plugin.getDataFolder().getParentFile().getParentFile(), "world/playerdata/");
         playerData = new File(playerDataFolder, offlinePlayer.getUniqueId().toString() + ".dat");
 
@@ -137,7 +106,6 @@ public class OfflineEndInterface implements InventoryHolder {
             previous.saveEnderChestData();
         }
 
-        // 加载末影箱数据
         loadEnderChestData();
 
         for (OfflineEndInterface other : ACTIVE_GUIS.values()) {
@@ -148,7 +116,6 @@ public class OfflineEndInterface implements InventoryHolder {
             }
         }
 
-        // 确保静态监听器已注册，然后加入活跃映射（自动覆盖旧实例）
         registerListener(plugin);
         ACTIVE_GUIS.put(viewer.getUniqueId(), this);
     }
@@ -188,11 +155,7 @@ public class OfflineEndInterface implements InventoryHolder {
         return inventory;
     }
 
-    /**
-     * 加载末影箱数据
-     */
     private void loadEnderChestData() {
-        // 优先从缓存加载
         if (offlineEndInv.containsKey(offlinePlayer.getName())) {
             ConcurrentHashMap<Integer, ItemStack> cachedData = offlineEndInv.get(offlinePlayer.getName());
             for (int index : cachedData.keySet()) {
@@ -201,7 +164,6 @@ public class OfflineEndInterface implements InventoryHolder {
             return;
         }
 
-        // 从 NBT 文件加载
         try {
             NBTFile nbtFile = new NBTFile(playerData);
 
@@ -223,11 +185,6 @@ public class OfflineEndInterface implements InventoryHolder {
         }
     }
 
-    /**
-     * 处理背包点击（由静态监听器路由调用）
-     *
-     * @param evt 点击事件
-     */
     private void handleClick(InventoryClickEvent evt) {
         if (loadFailed) {
             evt.setCancelled(true);
@@ -240,27 +197,18 @@ public class OfflineEndInterface implements InventoryHolder {
             return;
         }
 
-        // 检查编辑权限
         if (!viewer.hasPermission("si.edit")) {
             evt.setCancelled(true);
             viewer.sendMessage(IString.color(plugin.getLanguageManager().getMessage("gui.no-edit-permission")));
         }
     }
 
-    /**
-     * 处理背包关闭（由静态监听器路由调用）
-     *
-     * @param evt 关闭事件
-     */
     private void handleClose(InventoryCloseEvent evt) {
         if (!loadFailed && !viewOnly) {
             saveEnderChestData();
         }
     }
 
-    /**
-     * 保存末影箱数据
-     */
     private void saveEnderChestData() {
         // 目标已经在线时写回的 .dat 会被他下线时的保存盖掉，拿走的物品反而多出一份
         if (onlineTarget() != null) {
@@ -294,7 +242,6 @@ public class OfflineEndInterface implements InventoryHolder {
             plugin.sendMessage(plugin.getLanguageManager().getMessage("offline.save-enderchest-success", placeholders));
 
         } catch (Exception e) {
-            // 保存失败，使用缓存
             Map<String, String> placeholders = new HashMap<>();
             placeholders.put("player", offlinePlayer.getName());
             placeholders.put("error", e.getMessage());
@@ -309,42 +256,20 @@ public class OfflineEndInterface implements InventoryHolder {
         }
     }
 
-    /**
-     * 获取界面唯一标识
-     *
-     * @return 唯一标识
-     */
     public String getSerial() {
         return serial;
     }
 
-    /**
-     * 获取查看者
-     *
-     * @return 查看者
-     */
     public Player getViewer() {
         return viewer;
     }
 
-    /**
-     * 获取离线玩家
-     *
-     * @return 离线玩家
-     */
     public OfflinePlayer getOfflinePlayer() {
         return offlinePlayer;
     }
 
-    /**
-     * 静态内部监听器
-     * 全局只注册一次，通过 ACTIVE_GUIS 路由到具体实例
-     */
     private static class GUIListener implements Listener {
 
-        /**
-         * 处理背包点击事件
-         */
         @EventHandler(priority = EventPriority.LOWEST)
         private void onInventoryClick(InventoryClickEvent evt) {
             if (!(evt.getWhoClicked() instanceof Player)) {
@@ -366,9 +291,6 @@ public class OfflineEndInterface implements InventoryHolder {
             }
         }
 
-        /**
-         * 处理背包关闭事件
-         */
         @EventHandler
         private void onInventoryClose(InventoryCloseEvent evt) {
             if (!(evt.getInventory().getHolder() instanceof OfflineEndInterface)) {
@@ -393,10 +315,6 @@ public class OfflineEndInterface implements InventoryHolder {
             }
         }
 
-        /**
-         * 处理玩家登录事件
-         * 遍历所有活跃实例，阻止正在被编辑的离线玩家登录
-         */
         @EventHandler
         private void onAsyncPlayerPreLogin(AsyncPlayerPreLoginEvent evt) {
             for (Map.Entry<UUID, OfflineEndInterface> entry : ACTIVE_GUIS.entrySet()) {

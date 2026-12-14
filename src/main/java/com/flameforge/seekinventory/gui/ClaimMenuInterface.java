@@ -40,39 +40,20 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 玩家的「我的历史备份」列表界面
- *
- * <p>拿到领取额度的玩家不用记命令和快照编号：发放额度时直接弹出、点聊天栏按钮或输入
- * {@code /seekclaim open} 都会打开这里，点一份备份就进入领取界面，在领取界面按 ESC 回到这里。</p>
- *
- * <p>布局（54 格）：</p>
- * <ul>
- *   <li>0-44：备份列表，新的在前，每页 45 份；空位用白色玻璃板标出列表区</li>
- *   <li>45 上一页 / 53 下一页</li>
- *   <li>46 怎么领取（说明书）/ 52 我的额度</li>
- *   <li>47 / 49 / 51：背包 / 末影箱 / 饰品栏三个分类，左右对称；没有额度的分类显示灰色</li>
- * </ul>
- *
  * @author Roinflam
  */
 public class ClaimMenuInterface implements InventoryHolder {
 
-    /** 活跃界面（查看者 UUID -> 界面） */
     private static final Map<UUID, ClaimMenuInterface> ACTIVE_GUIS = new ConcurrentHashMap<>();
 
-    /** 静态监听器是否已注册 */
     private static boolean registered = false;
 
-    /** 每页显示的备份数量 */
     private static final int ITEMS_PER_PAGE = 45;
 
-    /** 三个分类按钮的槽位，与 {@link ClaimManager#allTypes()} 顺序一致 */
     private static final int[] TAB_SLOTS = {47, 49, 51};
 
-    /** 说明书槽位 */
     private static final int GUIDE_SLOT = 46;
 
-    /** 额度信息槽位 */
     private static final int QUOTA_SLOT = 52;
 
     private final SeekInventory plugin;
@@ -85,7 +66,7 @@ public class ClaimMenuInterface implements InventoryHolder {
     private final int totalPages;
     private int currentPage;
 
-    /** 正在加载某份备份，防止连点重复打开 */
+    // 防连点重复打开
     private boolean loading;
 
     private final SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm");
@@ -102,16 +83,6 @@ public class ClaimMenuInterface implements InventoryHolder {
         registered = false;
     }
 
-    // ==================== 打开入口 ====================
-
-    /**
-     * 打开玩家的历史备份列表（主线程调用；查库在异步线程完成后切回主线程开界面）
-     *
-     * @param plugin        插件实例
-     * @param player        玩家
-     * @param preferredType 想看的分类；为 null 或该分类没有额度时，自动挑第一个有额度的分类
-     * @param page          页码（从 0 开始，越界时自动收拢）
-     */
     public static void open(final SeekInventory plugin, final Player player, String preferredType, final int page) {
         final String type = pickType(plugin, player, preferredType);
         if (type == null) {
@@ -151,16 +122,6 @@ public class ClaimMenuInterface implements InventoryHolder {
         });
     }
 
-    /**
-     * 打开某一份备份的领取界面（主线程调用）
-     *
-     * @param plugin     插件实例
-     * @param player     玩家
-     * @param type       快照类型
-     * @param snapshotId 快照主键
-     * @param backToMenu 领取界面按 ESC 时是否回到备份列表
-     * @param menuPage   回到备份列表时停在哪一页
-     */
     public static void openSnapshot(final SeekInventory plugin, final Player player, final String type,
                                     final long snapshotId, final boolean backToMenu, final int menuPage) {
         IScheduler.runAsync(plugin, new Runnable() {
@@ -168,7 +129,6 @@ public class ClaimMenuInterface implements InventoryHolder {
             public void run() {
                 final ClaimManager.SnapshotEntry entry = plugin.getClaimManager().getSnapshotById(snapshotId);
 
-                // 归属与类型校验：只能打开自己的、且类型匹配的快照
                 if (entry == null
                         || !entry.getPlayerName().equalsIgnoreCase(player.getName())
                         || !entry.getType().equals(type)) {
@@ -204,7 +164,7 @@ public class ClaimMenuInterface implements InventoryHolder {
                                     plugin.getLanguageManager().getMessage("claim.snapshot-empty")));
                             return;
                         }
-                        // 再次校验授权（异步期间可能已被撤销 / 用尽）
+                        // 异步期间可能已被撤销或用完，再查一次
                         if (plugin.getClaimManager().getUsableGrant(player.getName(), type) == null) {
                             ClaimGrant grant = plugin.getClaimManager().getGrant(player.getName(), type);
                             String key = grant == null ? "claim.no-grant"
@@ -225,26 +185,12 @@ public class ClaimMenuInterface implements InventoryHolder {
         });
     }
 
-    /**
-     * 玩家当前是否没开着任何容器界面（只看着自己的背包或什么都没开）
-     *
-     * <p>用来判断能不能直接弹界面：开着别的插件界面、箱子时弹出会打断对方，只发聊天按钮。</p>
-     *
-     * @param player 玩家
-     * @return true=可以直接弹界面
-     */
+    // 开着别的插件界面或箱子时直接弹会打断对方，只发聊天按钮
     public static boolean isIdle(Player player) {
         InventoryType top = player.getOpenInventory().getTopInventory().getType();
         return top == InventoryType.CRAFTING || top == InventoryType.CREATIVE;
     }
 
-    /**
-     * 在聊天栏发一个「点我打开历史备份」按钮
-     *
-     * @param plugin 插件实例
-     * @param player 玩家
-     * @param type   点开后先看哪个分类，可为 null
-     */
     public static void sendOpenButton(SeekInventory plugin, Player player, String type) {
         String line = plugin.getLanguageManager().getMessage("claim.open-button-line");
         String button = plugin.getLanguageManager().getMessage("claim.open-button");
@@ -254,11 +200,6 @@ public class ClaimMenuInterface implements InventoryHolder {
                 IString.color(button), hover, command, true);
     }
 
-    /**
-     * 挑选要显示的分类：优先用指定的，没有额度就按 背包 / 末影箱 / 饰品栏 的顺序找第一个有额度的
-     *
-     * @return 分类；一个有额度的都没有时返回 null
-     */
     private static String pickType(SeekInventory plugin, Player player, String preferred) {
         if (preferred != null && plugin.getClaimManager().getUsableGrant(player.getName(), preferred) != null) {
             return preferred;
@@ -280,8 +221,6 @@ public class ClaimMenuInterface implements InventoryHolder {
         }
         return "curios";
     }
-
-    // ==================== 界面 ====================
 
     private ClaimMenuInterface(SeekInventory plugin, Player viewer, String type,
                                List<ClaimManager.SnapshotEntry> snapshots,
@@ -435,8 +374,6 @@ public class ClaimMenuInterface implements InventoryHolder {
         }
         return VersionCompat.TOTEM;
     }
-
-    // ==================== 交互 ====================
 
     private void handleClick(InventoryClickEvent evt) {
         evt.setCancelled(true);

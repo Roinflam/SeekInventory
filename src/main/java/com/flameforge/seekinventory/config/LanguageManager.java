@@ -12,51 +12,32 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 /**
- * 语言管理器
- * 负责加载和管理多语言文件（自动生成机制）
- *
  * @author Tany天炎
  */
 public class LanguageManager {
 
-    /** 插件实例 */
     private final SeekInventory plugin;
 
-    /** 当前使用的语言代码 */
     private String currentLanguage;
 
-    /** 语言文件配置对象 */
     private FileConfiguration langConfig;
 
-    /** 默认语言 */
     private static final String DEFAULT_LANGUAGE = "en_us";
 
-    /** 支持的语言文件列表 */
     private static final List<String> SUPPORTED_LANGUAGES = Arrays.asList(
             "en_us",
             "zh_cn"
     );
 
-    /**
-     * 构造函数
-     *
-     * @param plugin 插件实例
-     */
     public LanguageManager(SeekInventory plugin) {
         this.plugin = plugin;
     }
 
-    /**
-     * 加载语言文件
-     */
     public void loadLanguage() {
-        // 处理配置文件版本
         handleConfigVersion();
 
-        // 确保所有语言文件都已释放到磁盘
         ensureAllLanguageFiles();
 
-        // 读取配置的语言设置
         String configLang = plugin.getConfig().getString("Language", DEFAULT_LANGUAGE);
 
         if ("default".equalsIgnoreCase(configLang)) {
@@ -67,7 +48,6 @@ public class LanguageManager {
             this.currentLanguage = configLang.toLowerCase();
         }
 
-        // 加载目标语言文件
         YamlConfiguration targetLangConfig = IConfig.loadConfig(plugin, "lang", currentLanguage);
 
         if (targetLangConfig == null) {
@@ -86,7 +66,6 @@ public class LanguageManager {
 
         this.langConfig = targetLangConfig;
 
-        // 加载默认语言作为备用
         try {
             InputStream defStream = plugin.getResource("lang/" + DEFAULT_LANGUAGE + ".yml");
             if (defStream != null) {
@@ -101,9 +80,6 @@ public class LanguageManager {
         }
     }
 
-    /**
-     * 确保所有语言文件都已从jar包中释放
-     */
     private void ensureAllLanguageFiles() {
         IConfig.createDir(plugin, "lang");
 
@@ -119,7 +95,6 @@ public class LanguageManager {
                 if (created) {
                     createdFiles.add(fileName);
                 } else {
-                    // 如果 jar 中不存在，从内置默认创建
                     plugin.getServer().getConsoleSender().sendMessage(
                             "§e[SeekInventory] Language file " + fileName + " not in jar, skipping");
                 }
@@ -132,11 +107,6 @@ public class LanguageManager {
         }
     }
 
-    /**
-     * 检测系统语言
-     *
-     * @return 语言代码
-     */
     private String detectSystemLanguage() {
         Locale systemLocale = Locale.getDefault();
         String language = systemLocale.getLanguage().toLowerCase();
@@ -165,9 +135,6 @@ public class LanguageManager {
         return DEFAULT_LANGUAGE;
     }
 
-    /**
-     * 检查并处理配置文件版本
-     */
     private void handleConfigVersion() {
         String pluginVersion = plugin.getDescription().getVersion();
         File configFile = new File(plugin.getDataFolder(), "config.yml");
@@ -204,12 +171,6 @@ public class LanguageManager {
         }
     }
 
-    /**
-     * 提取主版本号
-     *
-     * @param version 版本号字符串
-     * @return 主版本号
-     */
     private int extractMajorVersion(String version) {
         if (version == null || version.isEmpty()) {
             return -1;
@@ -228,12 +189,6 @@ public class LanguageManager {
         return -1;
     }
 
-    /**
-     * 获取消息文本
-     *
-     * @param path 消息路径
-     * @return 消息文本
-     */
     public String getMessage(String path) {
         if (langConfig == null) {
             return "§c[Language Error] " + path;
@@ -249,12 +204,6 @@ public class LanguageManager {
         return message;
     }
 
-    /**
-     * 获取消息列表
-     *
-     * @param path 消息路径
-     * @return 消息列表
-     */
     public List<String> getMessageList(String path) {
         List<String> list = new ArrayList<>();
         if (langConfig == null) {
@@ -273,13 +222,6 @@ public class LanguageManager {
         return messages;
     }
 
-    /**
-     * 获取带占位符替换的消息
-     *
-     * @param path         消息路径
-     * @param placeholders 占位符映射
-     * @return 替换后的消息文本
-     */
     public String getMessage(String path, Map<String, String> placeholders) {
         String message = getMessage(path);
 
@@ -292,14 +234,6 @@ public class LanguageManager {
         return message;
     }
 
-    /**
-     * 获取带单个占位符的消息
-     *
-     * @param path  消息路径
-     * @param key   占位符键
-     * @param value 占位符值
-     * @return 替换后的消息文本
-     */
     public String getMessage(String path, String key, String value) {
         return getMessage(path).replace("{" + key + "}", value);
     }

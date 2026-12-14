@@ -34,19 +34,6 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 在线玩家饰品栏（Curios）实时查看 / 编辑界面
- *
- * <p>和在线背包、末影箱一样：界面每半秒从玩家身上刷新一次，有 {@code si.edit} 权限的人
- * 可以直接拿取、放入，改动下一 tick 写回玩家的饰品槽。饰品栏只存在于在线玩家身上，
- * 离线玩家只能看历史快照（{@code /seek timecurios}）。</p>
- *
- * <p>布局（54 格）：0-44 为饰品槽，按类型标识排序，每页 45 格；45 上一页 / 53 下一页，
- * 49 为说明（本页每段格子属于哪种饰品），其余为黑色底板。槽位不足一页时多出的格子用灰色玻璃板占住，
- * 防止物品被放进不存在的槽位。</p>
- *
- * <p>写回只写「和上次渲染时不一样」的格子，没动过的槽位不会被覆盖，
- * 不会把目标玩家同一时间自己换上的饰品冲掉。</p>
- *
  * @author Roinflam
  */
 public class OnlineCuriosInterface implements InventoryHolder {
@@ -55,10 +42,8 @@ public class OnlineCuriosInterface implements InventoryHolder {
 
     private static boolean registered = false;
 
-    /** 每页饰品槽数量 */
     private static final int SLOTS_PER_PAGE = 45;
 
-    /** 刷新间隔（tick） */
     private static final long SYNC_INTERVAL = 10L;
 
     private final SeekInventory plugin;
@@ -67,16 +52,13 @@ public class OnlineCuriosInterface implements InventoryHolder {
     private final Player viewer;
     private final Player target;
 
-    /** 最近一次读到的全部饰品槽 */
     private List<CuriosHandler.CurioSlot> slots = Collections.emptyList();
 
-    /** 当前页每格渲染时放进去的物品（写回时据此判断哪些格子被改过） */
     private final ItemStack[] rendered = new ItemStack[SLOTS_PER_PAGE];
 
     private int currentPage;
     private int totalPages = 1;
 
-    /** 已安排了下一 tick 写回，期间暂停刷新 */
     private boolean writePending;
 
     private IScheduler.Task syncTask;
@@ -96,11 +78,6 @@ public class OnlineCuriosInterface implements InventoryHolder {
         registered = false;
     }
 
-    /**
-     * 构造并完成首次读取（主线程调用）
-     *
-     * @throws IllegalStateException 读取目标玩家饰品栏失败
-     */
     public OnlineCuriosInterface(Player viewer, Player target, SeekInventory plugin) {
         this.plugin = plugin;
         this.viewer = viewer;
@@ -126,11 +103,6 @@ public class OnlineCuriosInterface implements InventoryHolder {
         return inventory;
     }
 
-    // ==================== 渲染与同步 ====================
-
-    /**
-     * 从目标玩家身上重新读取并渲染；读取失败时关闭界面
-     */
     private void refresh() {
         if (!target.isOnline()) {
             return;
@@ -182,9 +154,6 @@ public class OnlineCuriosInterface implements InventoryHolder {
         inventory.setItem(49, buildInfoItem());
     }
 
-    /**
-     * 说明：本页每段格子属于哪种饰品（空槽在界面上是空格子，只能靠这里对照）
-     */
     private ItemStack buildInfoItem() {
         Map<String, String> ph = new HashMap<>();
         ph.put("player", target.getName());
@@ -241,9 +210,7 @@ public class OnlineCuriosInterface implements InventoryHolder {
         }
     }
 
-    /**
-     * 下一 tick 把界面上改过的格子写回玩家（点击事件结算后格子内容才是最终值）
-     */
+    // 下一 tick 再写回，点击事件结算完格子里才是最终值。只写和上次渲染时不一样的格子，免得冲掉目标同一时间自己换上的饰品
     private void scheduleWrite() {
         if (writePending) {
             return;
@@ -295,13 +262,10 @@ public class OnlineCuriosInterface implements InventoryHolder {
         return a.getAmount() == b.getAmount() && a.isSimilar(b);
     }
 
-    // ==================== 交互 ====================
-
     private void handleClick(InventoryClickEvent evt) {
         int raw = evt.getRawSlot();
         boolean inTop = raw >= 0 && raw < 54;
 
-        // 底栏：只处理翻页
         if (inTop && raw >= SLOTS_PER_PAGE) {
             evt.setCancelled(true);
             if (raw == 45 && currentPage > 0) {

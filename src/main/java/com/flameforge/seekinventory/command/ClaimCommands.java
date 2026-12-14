@@ -27,65 +27,33 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 领取功能命令执行器
- *
- * <p>玩家侧命令（权限 {@code si.claim}，默认所有人可用，但必须先获得管理员授权）：</p>
- * <ul>
- *   <li>{@code /seekclaim} —— 查看自己当前拥有的领取额度</li>
- *   <li>{@code /seekclaim list <类型> [页数]} —— 列出自己该类型的历史备份</li>
- *   <li>{@code /seekclaim open [类型]} —— 打开我的历史备份列表</li>
- *   <li>{@code /seekclaim open <类型> <快照ID>} —— 直接打开某一份备份的领取界面</li>
- * </ul>
- *
- * <p>管理员命令：</p>
- * <ul>
- *   <li>{@code /seekclaim grant <玩家> <类型|all> <次数> [小时]} —— 发放额度（{@code si.claim.grant}）</li>
- *   <li>{@code /seekclaim revoke <玩家> [类型]} —— 撤销额度（{@code si.claim.grant}）</li>
- *   <li>{@code /seekclaim query [玩家]} —— 查询当前有效授权（{@code si.claim.grant}）</li>
- *   <li>{@code /seekclaim log [玩家] [页数]} —— 查询领取日志（{@code si.claim.log}）</li>
- * </ul>
- *
- * <p>线程模型：命令由 Bukkit 在主线程派发。所有数据库读写均切换到异步线程执行，
- * 而打开 GUI、发放物品等涉及玩家状态的操作一律切回主线程，避免在混合端产生并发问题。</p>
- *
  * @author Tany天炎
  */
 public class ClaimCommands implements CommandExecutor {
 
-    /** 插件实例 */
     private final SeekInventory plugin;
 
-    /** 时间格式化器（仅在主线程使用） */
+    // SimpleDateFormat 不是线程安全的，只在主线程用
     private final SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
 
-    /** 玩家使用权限 */
     public static final String PERMISSION_CLAIM = "si.claim";
 
-    /** 授权管理权限 */
     public static final String PERMISSION_GRANT = "si.claim.grant";
 
-    /** 日志查询权限 */
     public static final String PERMISSION_LOG = "si.claim.log";
 
-    /** 单次发放的最大次数上限（防止误输入超大数值） */
+    // 防误输入超大数值
     private static final int MAX_GRANT_COUNT = 1000;
 
-    /** 有效期小时数上限（1 年） */
+    // 1 年
     private static final int MAX_GRANT_HOURS = 8760;
 
-    /**
-     * 构造函数
-     *
-     * @param plugin 插件实例
-     */
     public ClaimCommands(SeekInventory plugin) {
         this.plugin = plugin;
     }
 
     @Override
     public boolean onCommand(CommandSender sender, Command cmd, String label, String[] args) {
-        // 与 /seek 保持一致：不带二级参数时只显示帮助；
-        // 无需单独的 help 子命令，任何无法识别的参数同样回落到帮助
         if (args.length == 0) {
             sendHelp(sender);
             return true;
@@ -120,13 +88,6 @@ public class ClaimCommands implements CommandExecutor {
         return true;
     }
 
-    // ==================== 玩家侧 ====================
-
-    /**
-     * 查看自己当前拥有的领取额度（对应 {@code /seekclaim info}）
-     *
-     * @param sender 命令发送者
-     */
     private void handleMyGrants(CommandSender sender) {
         if (!(sender instanceof Player)) {
             send(sender, "claim.player-only");
@@ -161,12 +122,6 @@ public class ClaimCommands implements CommandExecutor {
         ClaimMenuInterface.sendOpenButton(plugin, player, list.get(0).getGrantType());
     }
 
-    /**
-     * 列出自己指定类型的历史备份（可点击打开）
-     *
-     * @param sender 命令发送者
-     * @param args   命令参数
-     */
     private void handleList(CommandSender sender, String[] args) {
         if (!(sender instanceof Player)) {
             send(sender, "claim.player-only");
@@ -188,7 +143,6 @@ public class ClaimCommands implements CommandExecutor {
             return;
         }
 
-        // 权限门槛：必须持有该类型的有效授权
         if (plugin.getClaimManager().getUsableGrant(player.getName(), type) == null) {
             sendGrantMissing(player, type);
             return;
@@ -219,14 +173,6 @@ public class ClaimCommands implements CommandExecutor {
         });
     }
 
-    /**
-     * 在聊天栏渲染快照列表（带可点击按钮）
-     *
-     * @param player    玩家
-     * @param type      快照类型
-     * @param snapshots 快照列表
-     * @param page      页码，从 1 开始
-     */
     private void renderSnapshotList(Player player, String type,
                                     List<ClaimManager.SnapshotEntry> snapshots, int page) {
         if (snapshots.isEmpty()) {
@@ -279,12 +225,6 @@ public class ClaimCommands implements CommandExecutor {
         }
     }
 
-    /**
-     * 打开领取界面
-     *
-     * @param sender 命令发送者
-     * @param args   命令参数
-     */
     private void handleOpen(CommandSender sender, String[] args) {
         if (!(sender instanceof Player)) {
             send(sender, "claim.player-only");
@@ -297,7 +237,6 @@ public class ClaimCommands implements CommandExecutor {
 
         final Player player = (Player) sender;
 
-        // 不带快照编号：直接弹出历史备份列表（不带类型时自动挑一个有额度的）
         if (args.length < 3) {
             String type = null;
             if (args.length == 2) {
@@ -340,14 +279,6 @@ public class ClaimCommands implements CommandExecutor {
         ClaimMenuInterface.openSnapshot(plugin, player, type, snapshotId, false, 0);
     }
 
-    // ==================== 管理员侧 ====================
-
-    /**
-     * 发放领取额度
-     *
-     * @param sender 命令发送者
-     * @param args   命令参数
-     */
     private void handleGrant(final CommandSender sender, String[] args) {
         if (!sender.hasPermission(PERMISSION_GRANT)) {
             send(sender, "claim.no-permission");
@@ -364,7 +295,6 @@ public class ClaimCommands implements CommandExecutor {
             return;
         }
 
-        // all = 背包、末影箱、饰品栏各给一份（没有备份的分类自动跳过）
         final boolean grantAll = "all".equalsIgnoreCase(args[2]);
         final List<String> types = new ArrayList<>();
         if (grantAll) {
@@ -422,7 +352,6 @@ public class ClaimCommands implements CommandExecutor {
         IScheduler.runAsync(plugin, new Runnable() {
             @Override
             public void run() {
-                // 解析规范玩家名：在线优先，其次离线档案
                 String canonical = rawName;
                 Player online = Bukkit.getPlayerExact(rawName);
                 if (online != null) {
@@ -435,7 +364,7 @@ public class ClaimCommands implements CommandExecutor {
                 }
                 final String finalName = canonical;
 
-                // 该玩家必须有这一类的快照，否则授权毫无意义（多为输错名字）
+                // 没有这一类快照的话授权毫无意义，多半是名字输错了
                 final List<ClaimGrant> granted = new ArrayList<>();
                 final List<String> noSnapshot = new ArrayList<>();
                 boolean failed = false;
@@ -463,9 +392,6 @@ public class ClaimCommands implements CommandExecutor {
         });
     }
 
-    /**
-     * 把发放结果告诉管理员，并通知、引导目标玩家（主线程）
-     */
     private void reportGrant(CommandSender sender, String playerName, List<ClaimGrant> granted,
                              List<String> noSnapshot, boolean failed, int count, int hours, boolean grantAll) {
         if (failed) {
@@ -502,7 +428,6 @@ public class ClaimCommands implements CommandExecutor {
             return;
         }
 
-        // 目标玩家在线：聊天栏说明 + 屏幕标题 + 可点按钮，没开着别的界面就直接弹出备份列表
         Tasks.atEntityNow(plugin, target, () -> {
             for (ClaimGrant grant : granted) {
                 Map<String, String> ph = new HashMap<>();
@@ -528,12 +453,6 @@ public class ClaimCommands implements CommandExecutor {
         });
     }
 
-    /**
-     * 撤销领取额度
-     *
-     * @param sender 命令发送者
-     * @param args   命令参数
-     */
     private void handleRevoke(final CommandSender sender, String[] args) {
         if (!sender.hasPermission(PERMISSION_GRANT)) {
             send(sender, "claim.no-permission");
@@ -581,12 +500,6 @@ public class ClaimCommands implements CommandExecutor {
         });
     }
 
-    /**
-     * 查询当前有效授权
-     *
-     * @param sender 命令发送者
-     * @param args   命令参数
-     */
     private void handleQuery(CommandSender sender, String[] args) {
         if (!sender.hasPermission(PERMISSION_GRANT)) {
             send(sender, "claim.no-permission");
@@ -628,12 +541,6 @@ public class ClaimCommands implements CommandExecutor {
         }
     }
 
-    /**
-     * 查询领取日志
-     *
-     * @param sender 命令发送者
-     * @param args   命令参数
-     */
     private void handleLog(final CommandSender sender, String[] args) {
         if (!sender.hasPermission(PERMISSION_LOG)) {
             send(sender, "claim.no-permission");
@@ -704,13 +611,6 @@ public class ClaimCommands implements CommandExecutor {
         });
     }
 
-    // ==================== 工具方法 ====================
-
-    /**
-     * 发送帮助信息（管理员额外显示管理命令）
-     *
-     * @param sender 命令发送者
-     */
     private void sendHelp(CommandSender sender) {
         for (String line : plugin.getLanguageManager().getMessageList("claim.help")) {
             sender.sendMessage(IString.color(line));
@@ -726,12 +626,6 @@ public class ClaimCommands implements CommandExecutor {
         }
     }
 
-    /**
-     * 提示玩家缺少授权，并区分「无授权 / 已过期 / 已用尽」
-     *
-     * @param player 玩家
-     * @param type   授权类型
-     */
     private void sendGrantMissing(Player player, String type) {
         ClaimGrant grant = plugin.getClaimManager().getGrant(player.getName(), type);
         if (grant == null) {
@@ -743,12 +637,6 @@ public class ClaimCommands implements CommandExecutor {
         }
     }
 
-    /**
-     * 解析类型别名为标准类型标识
-     *
-     * @param input 用户输入
-     * @return 标准类型标识；无法识别返回 null
-     */
     private String parseType(String input) {
         if (input == null) {
             return null;
@@ -766,12 +654,6 @@ public class ClaimCommands implements CommandExecutor {
         return null;
     }
 
-    /**
-     * 将标准类型标识转换为命令中使用的短别名
-     *
-     * @param type 标准类型标识
-     * @return 短别名
-     */
     private String shortType(String type) {
         if (DataManager.TYPE_INVENTORY.equals(type)) {
             return "inv";
@@ -782,12 +664,6 @@ public class ClaimCommands implements CommandExecutor {
         return "curios";
     }
 
-    /**
-     * 校验玩家名合法性（长度与字符集，防止注入型输入）
-     *
-     * @param name 玩家名
-     * @return true=合法
-     */
     private boolean isValidPlayerName(String name) {
         if (name == null || name.isEmpty() || name.length() > 16) {
             return false;
@@ -801,12 +677,6 @@ public class ClaimCommands implements CommandExecutor {
         return true;
     }
 
-    /**
-     * 判断字符串是否为纯数字
-     *
-     * @param input 待判断字符串
-     * @return true=纯数字
-     */
     private boolean isNumeric(String input) {
         if (input == null || input.isEmpty()) {
             return false;
@@ -819,14 +689,6 @@ public class ClaimCommands implements CommandExecutor {
         return true;
     }
 
-    /**
-     * 解析指定位置的正整数参数
-     *
-     * @param args         参数数组
-     * @param index        参数下标
-     * @param defaultValue 参数缺省时的默认值
-     * @return 解析结果；格式非法返回 -1
-     */
     private int parsePositiveInt(String[] args, int index, int defaultValue) {
         if (args.length <= index) {
             return defaultValue;
@@ -839,12 +701,6 @@ public class ClaimCommands implements CommandExecutor {
         }
     }
 
-    /**
-     * 将秒数格式化为「X小时Y分钟」
-     *
-     * @param seconds 秒数
-     * @return 可读时长
-     */
     private String formatDuration(long seconds) {
         long hours = seconds / 3600L;
         long minutes = (seconds % 3600L) / 60L;
@@ -854,22 +710,10 @@ public class ClaimCommands implements CommandExecutor {
         return plugin.getLanguageManager().getMessage("claim.duration-format", ph);
     }
 
-    /**
-     * 向命令发送者发送一条语言文件消息
-     *
-     * @param sender 命令发送者
-     * @param path   语言键路径
-     */
     private void send(CommandSender sender, String path) {
         sender.sendMessage(IString.color(plugin.getLanguageManager().getMessage(path)));
     }
 
-    /**
-     * 将任务调度回主线程执行（Folia 上玩家回到自己的线程，控制台回全局线程）
-     *
-     * @param sender   命令发送者
-     * @param runnable 待执行任务
-     */
     private void runSync(CommandSender sender, Runnable runnable) {
         if (sender instanceof Player) {
             IScheduler.runAtEntity(plugin, (Player) sender, runnable);

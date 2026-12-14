@@ -34,27 +34,16 @@ import java.text.SimpleDateFormat;
 import java.util.*;
 
 /**
- * 命令处理器
- * 处理插件的所有命令
- *
  * @author Tany天炎
  */
 public class Commands implements CommandExecutor {
 
-    /** 插件实例 */
     private final SeekInventory plugin;
 
-    /** 数据管理器 */
     private final DataManager dataManager;
 
-    /** 时间格式化器 */
     private final SimpleDateFormat dateFormat;
 
-    /**
-     * 构造函数
-     *
-     * @param plugin 插件实例
-     */
     public Commands(SeekInventory plugin) {
         this.plugin = plugin;
         this.dataManager = plugin.getDataManager();
@@ -72,11 +61,7 @@ public class Commands implements CommandExecutor {
         return true;
     }
 
-    /**
-     * 处理命令
-     */
     private void handleCommand(CommandSender sender, String[] args) {
-        // 控制台仅允许 help 和 reload 命令
         if (sender instanceof ConsoleCommandSender) {
             if (args.length == 0) {
                 sendHelp(sender);
@@ -169,23 +154,16 @@ public class Commands implements CommandExecutor {
         }
     }
 
-    /**
-     * 发送帮助信息
-     */
     private void sendHelp(CommandSender sender) {
         List<String> helpMessages = plugin.getLanguageManager().getMessageList("command.help");
         helpMessages.forEach(msg -> sender.sendMessage(IString.color(msg)));
 
-        // 如果 Curios 可用，额外显示饰品栏相关帮助
         if (CuriosSupport.isAvailable()) {
             List<String> curiosHelp = plugin.getLanguageManager().getMessageList("command.help-curios");
             curiosHelp.forEach(msg -> sender.sendMessage(IString.color(msg)));
         }
     }
 
-    /**
-     * 处理重载命令
-     */
     private void handleReload(CommandSender sender) {
         if (!sender.isOp()) {
             sender.sendMessage(IString.color(plugin.getLanguageManager().getMessage("command.no-permission")));
@@ -205,9 +183,6 @@ public class Commands implements CommandExecutor {
         }
     }
 
-    /**
-     * 处理打开末影箱命令
-     */
     private void handleEnd(Player player, String[] args) {
         if (!player.hasPermission("si.open")) {
             player.sendMessage(IString.color(plugin.getLanguageManager().getMessage("command.no-permission")));
@@ -234,11 +209,6 @@ public class Commands implements CommandExecutor {
         }
     }
 
-    /**
-     * 打开在线玩家的饰品栏，实时查看 / 编辑（/seek curios [玩家]，留空打开自己的）
-     *
-     * <p>饰品栏挂在玩家实体上，只有在线时才读得到；离线玩家引导去看历史快照。</p>
-     */
     private void handleCurios(Player player, String[] args) {
         if (!player.hasPermission("si.open")) {
             player.sendMessage(IString.color(plugin.getLanguageManager().getMessage("command.no-permission")));
@@ -277,9 +247,6 @@ public class Commands implements CommandExecutor {
         });
     }
 
-    /**
-     * 处理打开背包命令
-     */
     private void handleInv(Player player, String[] args) {
         if (!player.hasPermission("si.open")) {
             player.sendMessage(IString.color(plugin.getLanguageManager().getMessage("command.no-permission")));
@@ -308,9 +275,6 @@ public class Commands implements CommandExecutor {
         }
     }
 
-    /**
-     * 处理查找物品命令（精确匹配）
-     */
     private void handleCheck(Player player) {
         if (!player.hasPermission("si.check")) {
             player.sendMessage(IString.color(plugin.getLanguageManager().getMessage("command.no-permission")));
@@ -343,9 +307,6 @@ public class Commands implements CommandExecutor {
         player.sendMessage(IString.color(plugin.getLanguageManager().getMessage("command.search-complete")));
     }
 
-    /**
-     * 处理查找物品ID命令（只匹配材质）
-     */
     private void handleCheckId(Player player) {
         if (!player.isOp() && !player.hasPermission("si.check")) {
             player.sendMessage(IString.color(plugin.getLanguageManager().getMessage("command.no-permission")));
@@ -378,9 +339,6 @@ public class Commands implements CommandExecutor {
         player.sendMessage(IString.color(plugin.getLanguageManager().getMessage("command.search-complete")));
     }
 
-    /**
-     * 搜索离线玩家
-     */
     private void searchOfflinePlayer(Player player, OfflinePlayer offlinePlayer, ItemStack itemStack, boolean exactMatch) {
         File playerDataFolder = new File(plugin.getDataFolder().getParentFile().getParentFile(), "world/playerdata/");
         File playerData = new File(playerDataFolder, offlinePlayer.getUniqueId().toString() + ".dat");
@@ -415,9 +373,6 @@ public class Commands implements CommandExecutor {
         }
     }
 
-    /**
-     * 处理删除物品命令
-     */
     private void handleDelete(Player player) {
         if (!player.isOp()) {
             player.sendMessage(IString.color(plugin.getLanguageManager().getMessage("command.no-permission")));
@@ -462,9 +417,6 @@ public class Commands implements CommandExecutor {
         }
     }
 
-    /**
-     * 删除离线玩家物品
-     */
     private void deleteOfflinePlayerItem(Player player, OfflinePlayer offlinePlayer, ItemStack itemStack) {
         File playerDataFolder = new File(plugin.getDataFolder().getParentFile().getParentFile(), "world/playerdata/");
         File playerData = new File(playerDataFolder, offlinePlayer.getUniqueId().toString() + ".dat");
@@ -536,9 +488,6 @@ public class Commands implements CommandExecutor {
         }
     }
 
-    /**
-     * 处理查看背包历史命令
-     */
     private void handleTimeInv(Player player, String[] args) {
         if (!player.isOp()) {
             player.sendMessage(IString.color(plugin.getLanguageManager().getMessage("command.no-permission")));
@@ -557,9 +506,6 @@ public class Commands implements CommandExecutor {
         displaySnapshotList(player, targetName, DataManager.TYPE_INVENTORY, page);
     }
 
-    /**
-     * 处理查看末影箱历史命令
-     */
     private void handleTimeEnd(Player player, String[] args) {
         if (!player.isOp()) {
             player.sendMessage(IString.color(plugin.getLanguageManager().getMessage("command.no-permission")));
@@ -578,9 +524,6 @@ public class Commands implements CommandExecutor {
         displaySnapshotList(player, targetName, DataManager.TYPE_ENDERCHEST, page);
     }
 
-    /**
-     * 处理查看饰品栏历史命令
-     */
     private void handleTimeCurios(Player player, String[] args) {
         if (!player.isOp()) {
             player.sendMessage(IString.color(plugin.getLanguageManager().getMessage("command.no-permission")));
@@ -604,14 +547,6 @@ public class Commands implements CommandExecutor {
         displaySnapshotList(player, targetName, DataManager.TYPE_CURIOS, page);
     }
 
-    /**
-     * 解析页码参数
-     *
-     * @param args     命令参数
-     * @param argIndex 页码参数的索引位置
-     * @param player   玩家（用于发送错误消息）
-     * @return 页码（从 1 开始），解析失败返回 -1
-     */
     private int parsePageArg(String[] args, int argIndex, Player player) {
         int page = 1;
         if (args.length > argIndex) {
@@ -626,9 +561,6 @@ public class Commands implements CommandExecutor {
         return page;
     }
 
-    /**
-     * 显示快照列表（支持翻页）
-     */
     private void displaySnapshotList(Player player, String playerName, String type, int page) {
         LinkedHashMap<Long, String> snapshots = dataManager.getSnapshots(playerName, type);
 
@@ -645,7 +577,6 @@ public class Commands implements CommandExecutor {
             return;
         }
 
-        // 根据类型确定显示名和打开命令
         String typeDisplay;
         String commandType;
         if (type.equals(DataManager.TYPE_INVENTORY)) {
@@ -693,11 +624,7 @@ public class Commands implements CommandExecutor {
         }
     }
 
-    /**
-     * 发送翻页按钮
-     */
     private void sendPageButtons(Player player, String playerName, String type, int currentPage, int totalPages) {
-        // 根据类型确定命令前缀
         String commandType;
         if (type.equals(DataManager.TYPE_INVENTORY)) {
             commandType = "timeinv";
@@ -755,9 +682,6 @@ public class Commands implements CommandExecutor {
         }
     }
 
-    /**
-     * 处理打开历史背包命令
-     */
     private void handleOpenInv(Player player, String[] args) {
         if (!player.isOp()) {
             player.sendMessage(IString.color(plugin.getLanguageManager().getMessage("command.no-permission")));
@@ -776,9 +700,6 @@ public class Commands implements CommandExecutor {
         openHistorySnapshot(player, targetName, DataManager.TYPE_INVENTORY, index);
     }
 
-    /**
-     * 处理打开历史末影箱命令
-     */
     private void handleOpenEnd(Player player, String[] args) {
         if (!player.isOp()) {
             player.sendMessage(IString.color(plugin.getLanguageManager().getMessage("command.no-permission")));
@@ -797,9 +718,6 @@ public class Commands implements CommandExecutor {
         openHistorySnapshot(player, targetName, DataManager.TYPE_ENDERCHEST, index);
     }
 
-    /**
-     * 处理打开历史饰品栏命令
-     */
     private void handleOpenCurios(Player player, String[] args) {
         if (!player.isOp()) {
             player.sendMessage(IString.color(plugin.getLanguageManager().getMessage("command.no-permission")));
@@ -823,13 +741,6 @@ public class Commands implements CommandExecutor {
         openCuriosHistorySnapshot(player, targetName, index);
     }
 
-    /**
-     * 解析索引参数
-     *
-     * @param arg    参数字符串
-     * @param player 玩家（用于发送错误消息）
-     * @return 索引值，解析失败返回 -1
-     */
     private int parseIndexArg(String arg, Player player) {
         try {
             int index = Integer.parseInt(arg);
@@ -841,9 +752,6 @@ public class Commands implements CommandExecutor {
         }
     }
 
-    /**
-     * 打开历史快照（背包/末影箱）
-     */
     private void openHistorySnapshot(Player player, String playerName, String type, int index) {
         String snapshotData = dataManager.getSnapshot(playerName, type, index);
 
@@ -871,14 +779,6 @@ public class Commands implements CommandExecutor {
         }
     }
 
-    /**
-     * 打开历史饰品栏快照（使用翻页 GUI）
-     * 支持分批序列化格式（用 "|||" 分隔的多个 Inventory 序列化数据）和旧版单批格式
-     *
-     * @param player     查看者
-     * @param playerName 目标玩家名
-     * @param index      快照索引
-     */
     private void openCuriosHistorySnapshot(Player player, String playerName, int index) {
         String snapshotData = dataManager.getSnapshot(playerName, DataManager.TYPE_CURIOS, index);
 
@@ -890,19 +790,15 @@ public class Commands implements CommandExecutor {
         try {
             List<ItemStack> items = new ArrayList<>();
 
-            // 判断是否为分批格式（包含分隔符 "|||"）
             if (snapshotData.contains(SeekInventory.CURIOS_BATCH_SEPARATOR)) {
-                // 新版分批格式：按分隔符拆分，逐批反序列化
                 String[] batches = snapshotData.split("\\|\\|\\|");
                 for (String batchData : batches) {
                     if (batchData.isEmpty()) {
                         continue;
                     }
-                    // 反序列化到临时 54 槽位 Inventory
                     Inventory tempInventory = Bukkit.createInventory(null, 54);
                     ISerializer.deserializerInventory(tempInventory, batchData);
 
-                    // 收集所有非空物品
                     for (int i = 0; i < 54; i++) {
                         ItemStack item = tempInventory.getItem(i);
                         if (!IItem.isEmpty(item)) {
@@ -911,7 +807,7 @@ public class Commands implements CommandExecutor {
                     }
                 }
             } else {
-                // 旧版单批格式：兼容历史数据
+                // 旧版单批格式
                 Inventory tempInventory = Bukkit.createInventory(null, 54);
                 ISerializer.deserializerInventory(tempInventory, snapshotData);
 
@@ -928,7 +824,6 @@ public class Commands implements CommandExecutor {
                 return;
             }
 
-            // 使用翻页 GUI 展示
             CuriosHistoryInterface gui = new CuriosHistoryInterface(player, items, playerName, plugin);
             IInventory.openInventory(gui, player);
 
@@ -939,9 +834,6 @@ public class Commands implements CommandExecutor {
         }
     }
 
-    /**
-     * 处理手动保存命令
-     */
     private void handleSave(Player player) {
         if (!player.isOp()) {
             player.sendMessage(IString.color(plugin.getLanguageManager().getMessage("command.no-permission")));

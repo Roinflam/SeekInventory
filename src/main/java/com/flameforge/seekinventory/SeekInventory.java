@@ -54,73 +54,46 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * SeekInventory 插件主类
- * 功能：查看和管理玩家背包/末影箱/饰品栏，支持历史快照（SQLite + 缓存优化）
- * 3.0.0 起支持管理员授权玩家自助领取历史备份物品
- *
  * @author Tany天炎
- * @version 3.0.0
  */
 public class SeekInventory extends JavaPlugin {
 
-    /** 插件实例 */
     private static SeekInventory instance;
 
-    /** 配置管理器 */
     private ConfigManager configManager;
 
-    /** 语言管理器 */
     private LanguageManager languageManager;
 
-    /** 数据管理器 */
     private DataManager dataManager;
 
-    /** 领取授权管理器 */
     private ClaimManager claimManager;
 
-    /** 领取行为上报器 */
     private ClaimReporter claimReporter;
 
-    /** 定时保存任务ID */
     private IScheduler.Task autoSaveTask;
 
-    /** 定期清理任务ID */
     private IScheduler.Task cleanupTask;
 
-    /** bStats统计对象 */
     private Metrics metrics;
 
-    /** bStats服务ID */
     private static final int BSTATS_PLUGIN_ID = 29016;
 
-    /** Curios 分批序列化分隔符 */
     public static final String CURIOS_BATCH_SEPARATOR = "|||";
 
-    // ── 自动保存分批采集 ──────────────────────────────────────────────────
-
-    /** 每 tick 最多采集几名玩家 */
     private static final int CAPTURE_MAX_PLAYERS_PER_TICK = 3;
 
-    /** 每 tick 采集的时间预算（纳秒）：用完就留到下一 tick，但每 tick 至少采集一名，保证有进展 */
+    // 用完就留到下一 tick，但每 tick 至少采一名，保证有进展
     private static final long CAPTURE_BUDGET_NANOS = 2_000_000L;
 
-    /** 卸载时等写库线程写完的上限（秒） */
     private static final long WRITER_SHUTDOWN_WAIT_SECONDS = 60L;
 
-    /**
-     * 这一轮自动保存还没采集的玩家（UUID，按开始时的在线顺序）。
-     * 一轮开始时把当时在线的玩家全部排进来，之后每 tick 采几个；这一轮中途才上线的玩家不进这一轮，
-     * 和以前「到点那一刻在线的玩家」是同一批人。
-     */
+    // 中途才上线的玩家不进这一轮
     private final Deque<UUID> pendingCapture = new ArrayDeque<>();
 
-    /** 这一轮已经采集好的快照，一轮采完一起交给写库线程 */
     private List<CapturedSnapshot> roundSnapshots;
 
-    /** 这一轮的分批采集任务；null 表示当前没有进行中的一轮 */
     private IScheduler.Task roundTask;
 
-    /** 这一轮开始的时间（毫秒），用于「整轮耗时」日志 */
     private long roundStartTime;
 
     // Folia 上没有能一次读完所有玩家背包的线程：每名玩家在自己的线程里采，全部采完（或下线）后一起交给写库线程
@@ -134,44 +107,22 @@ public class SeekInventory extends JavaPlugin {
         private final long startTime = System.currentTimeMillis();
     }
 
-    /**
-     * 单线程写库：自动保存和手动保存都排在这里，按交出的先后写入；卸载时等它写完再关连接池。
-     * 以前用 Bukkit 的异步任务，卸载时连接池先关、还没写完的那批直接失败。
-     */
+    // 自动保存和手动保存都排在这里按先后写；卸载时要等它写完再关连接池
     private ExecutorService snapshotWriter;
 
-    /**
-     * 已在主线程采集并序列化完成的玩家快照数据。
-     *
-     * <p>这里只保存纯字符串，后续异步线程只负责写数据库，不再访问 Player、Inventory、
-     * Curios capability 或任何 NMS 对象。</p>
-     */
+    // 只存序列化好的字符串，写库线程不能再碰 Player、Inventory、Curios capability 或 NMS 对象
     private static final class CapturedSnapshot {
 
-        /** 玩家名。 */
         private final String playerName;
 
-        /** 背包序列化数据。 */
         private final String inventoryData;
 
-        /** 末影箱序列化数据。 */
         private final String enderChestData;
 
-        /** Curios 序列化数据；读取失败时为 null。 */
         private final String curiosData;
 
-        /** 当前服务器是否应当保存 Curios 快照。 */
         private final boolean curiosExpected;
 
-        /**
-         * 创建一份已完成主线程采集的快照。
-         *
-         * @param playerName 玩家名
-         * @param inventoryData 背包序列化数据
-         * @param enderChestData 末影箱序列化数据
-         * @param curiosData Curios 序列化数据；读取失败时为 null
-         * @param curiosExpected 当前环境是否启用了 Curios 支持
-         */
         private CapturedSnapshot(String playerName, String inventoryData, String enderChestData,
                                  String curiosData, boolean curiosExpected) {
             this.playerName = playerName;
@@ -182,14 +133,10 @@ public class SeekInventory extends JavaPlugin {
         }
     }
 
-    /**
-     * 插件启用时执行
-     */
     @Override
     public void onEnable() {
         instance = this;
 
-        // 初始化语言管理器
         languageManager = new LanguageManager(this);
         languageManager.loadLanguage();
 
@@ -199,11 +146,9 @@ public class SeekInventory extends JavaPlugin {
             return;
         }
 
-        // 初始化配置管理器
         configManager = new ConfigManager(this);
         configManager.loadConfig();
 
-        // 初始化数据管理器（SQLite + 缓存）
         dataManager = new DataManager(this);
         dataManager.initialize();
         snapshotWriter = Executors.newSingleThreadExecutor(r -> {
@@ -212,18 +157,15 @@ public class SeekInventory extends JavaPlugin {
             return t;
         });
 
-        // 初始化领取模块（依赖 DataManager 已建立的连接池）
         claimManager = new ClaimManager(this);
         claimManager.initialize();
         claimReporter = new ClaimReporter(this);
         claimReporter.registerListener();
 
-        // 注册命令
         Commands commands = new Commands(this);
         Inv invCommand = new Inv(this);
         ClaimCommands claimCommands = new ClaimCommands(this);
 
-        // 创建独立的 Tab 补全
         SeekTabComplete seekTabComplete = new SeekTabComplete(this);
         InvTabComplete invTabComplete = new InvTabComplete(this);
         ClaimTabComplete claimTabComplete = new ClaimTabComplete(this);
@@ -232,7 +174,6 @@ public class SeekInventory extends JavaPlugin {
         IRegister.registerCommands(this, "Inv", invCommand);
         IRegister.registerCommands(this, "SeekClaim", claimCommands);
 
-        // 注册独立的 Tab 补全
         if (this.getCommand("SeekInventory") != null) {
             this.getCommand("SeekInventory").setTabCompleter(seekTabComplete);
         }
@@ -243,20 +184,16 @@ public class SeekInventory extends JavaPlugin {
             this.getCommand("SeekClaim").setTabCompleter(claimTabComplete);
         }
 
-        // 注册事件监听器
         IRegister.registerEvents(this, new Events(this));
         IRegister.registerEvents(this, new RoundQuitListener());
 
-        // 启动定时保存任务
         startAutoSaveTask();
 
-        // 启动定期清理任务
         startCleanupTask();
 
-        // 初始化bStats统计
         metrics = new Metrics(this, BSTATS_PLUGIN_ID);
 
-        // 检测 Curios 模组，并在启动阶段主动验证反射处理器，避免等到第一次备份才发现失效。
+        // 启动时就验证反射处理器，免得到第一次备份才发现失效
         if (CuriosSupport.isAvailable()) {
             if (CuriosHandler.isInitialized()) {
                 sendMessage(languageManager.getMessage("console.curios-detected"));
@@ -265,24 +202,17 @@ public class SeekInventory extends JavaPlugin {
             }
         }
 
-        // 发送启用消息
         sendMessage(languageManager.getMessage("plugin.enabled"));
     }
 
-    /**
-     * 插件禁用时执行
-     */
     @Override
     public void onDisable() {
-        // 停止定时保存任务
         stopAutoSaveTask();
 
-        // 正在分批进行的一轮：剩下的玩家在这里同步采完（卸载时的一次性开销，和以前每轮的开销相同），
-        // 交给写库线程后等它写完，再关连接池；不放弃，免得这一轮里排在后面的玩家没有快照
+        // 进行中的一轮：剩下的玩家在这里同步采完，交给写库线程并等它写完再关连接池，免得排在后面的玩家没有快照
         finishRoundNow();
         shutdownSnapshotWriter();
 
-        // 停止定期清理任务
         stopCleanupTask();
 
         OfflineInterface.saveAndCloseAll();
@@ -290,35 +220,29 @@ public class SeekInventory extends JavaPlugin {
         OfflineInterface.cleanup();
         OfflineEndInterface.cleanup();
 
-        // 清理领取界面活跃实例，避免热重载后监听器重复注册
+        // 领取界面也要清，不然热重载后监听器会重复注册
         ClaimInterface.cleanup();
         ClaimMenuInterface.cleanup();
         OnlineCuriosInterface.cleanup();
 
-        // 关闭数据库连接
         if (dataManager != null) {
             dataManager.close();
         }
 
-        // 发送禁用消息
         if (languageManager != null) {
             sendMessage(languageManager.getMessage("plugin.disabled"));
         }
     }
 
-    /**
-     * 启动自动保存任务
-     */
     private void startAutoSaveTask() {
         if (!configManager.isAutoSave()) {
             sendMessage(languageManager.getMessage("console.auto-save-disabled"));
             return;
         }
 
-        int intervalTicks = configManager.getSaveInterval() * 60 * 20; // 分钟转刻
+        int intervalTicks = configManager.getSaveInterval() * 60 * 20;
 
-        // 定时器必须运行在主线程，因为快照采集会读取 Bukkit Player、Inventory 和 Curios capability。
-        // 采集按 tick 分批，真正的数据库写入交给写库线程，不会阻塞主线程等待 SQLite。
+        // 必须在主线程跑：采集要读 Player、Inventory 和 Curios capability。写库交给写库线程，不卡主线程
         autoSaveTask = IScheduler.runGlobalTimer(this, task -> saveAllSnapshots(), intervalTicks, intervalTicks);
 
         Map<String, String> placeholders = new HashMap<>();
@@ -326,9 +250,6 @@ public class SeekInventory extends JavaPlugin {
         sendMessage(languageManager.getMessage("console.auto-save-started", placeholders));
     }
 
-    /**
-     * 停止自动保存任务
-     */
     private void stopAutoSaveTask() {
         if (autoSaveTask != null) {
             autoSaveTask.cancel();
@@ -336,31 +257,21 @@ public class SeekInventory extends JavaPlugin {
         }
     }
 
-    /**
-     * 启动定期清理任务（每小时执行一次）
-     * 同时执行按数量清理、按天数清理，以及领取模块的过期数据清理
-     */
     private void startCleanupTask() {
         cleanupTask = IScheduler.runAsyncTimer(this, task -> {
-            // 按数量清理（每位玩家保留 maxSnapshots 条）
             dataManager.cleanAllOldSnapshots();
 
-            // 按天数清理（删除超过 autoCleanDays 天的快照）
             int autoCleanDays = configManager.getAutoCleanDays();
             dataManager.cleanExpiredSnapshots(autoCleanDays);
 
-            // 领取模块清理（过期授权、历史日志、孤儿领取记录）
             if (claimManager != null) {
                 claimManager.cleanup();
             }
-        // 每小时一次（3600 秒 * 20 tick）。首次推迟 5 分钟（6000 tick）：自动保存默认每 30 分钟一次、同样从启动时算起，
-        // 不错开的话每隔一次自动保存就与清理在同一 tick 开始，清理删库时保存会等锁（原来直接失败丢快照）。
+        // 每小时一次。首次推迟 5 分钟（6000 tick），和同样从启动算起、默认 30 分钟一次的自动保存错开，
+        // 不然每隔一次保存就和清理在同一 tick 开始，清理删库时保存要等锁
         }, 72000 + 6000, 72000);
     }
 
-    /**
-     * 停止定期清理任务
-     */
     private void stopCleanupTask() {
         if (cleanupTask != null) {
             cleanupTask.cancel();
@@ -368,23 +279,6 @@ public class SeekInventory extends JavaPlugin {
         }
     }
 
-    /**
-     * 保存所有在线玩家的快照（开始一轮自动保存）。
-     *
-     * <p>线程模型分为两段：</p>
-     * <ol>
-     *   <li>主线程：读取 Player、背包、末影箱、Curios capability，并立即序列化为字符串；
-     *       按每 tick 最多 {@value #CAPTURE_MAX_PLAYERS_PER_TICK} 名、{@value #CAPTURE_BUDGET_NANOS} 纳秒预算分批做
-     *       （以前所有在线玩家在同一 tick 里采完，人多、饰品多时单次 30 ms 以上）；</li>
-     *   <li>写库线程：一轮采完后把已经序列化好的字符串按顺序写入 SQLite。</li>
-     * </ol>
-     *
-     * <p>同一名玩家的背包、末影箱、饰品仍在同一 tick 里采完，快照内部前后一致（拆开的话两次采集之间挪动的物品会两边都有或都没有）。
-     * 这一轮里还没轮到就下线的玩家，在下线事件里当场采集（这时背包还在）；中途上线的不进这一轮。
-     * 上一轮还没采完时又到点，这一次跳过（正常情况下一轮只需要几十 tick）。</p>
-     *
-     * <p>这样既避免 Mohist/Forge capability 被异步访问，也继续保证数据库 I/O 不占用服务器主线程。</p>
-     */
     public void saveAllSnapshots() {
         if (IScheduler.isFolia()) {
             startFoliaRound();
@@ -414,14 +308,10 @@ public class SeekInventory extends JavaPlugin {
         roundSnapshots = new ArrayList<>(pendingCapture.size());
         roundStartTime = System.currentTimeMillis();
 
-        // 第一批就在这一 tick 做；没采完的从下一 tick 起每 tick 接着做
         roundTask = IScheduler.runGlobalTimer(this, task -> captureRoundBatch(), 1L, 1L);
         captureRoundBatch();
     }
 
-    /**
-     * 采集这一轮的一批玩家（每 tick 调用一次）。采完最后一名就结束这一轮、交给写库线程。
-     */
     private void captureRoundBatch() {
         if (roundTask == null) {
             return;
@@ -444,11 +334,7 @@ public class SeekInventory extends JavaPlugin {
         finishRound();
     }
 
-    /**
-     * 采集一名玩家并放进这一轮的结果；失败只打日志，不影响其他玩家
-     *
-     * @param player 在线玩家
-     */
+    // 同一名玩家的背包、末影箱、饰品要在同一 tick 里采完，拆开的话两次采集之间挪动的物品会两边都有或都没有
     private void captureIntoRound(Player player) {
         try {
             roundSnapshots.add(capturePlayerSnapshot(player));
@@ -521,10 +407,7 @@ public class SeekInventory extends JavaPlugin {
         writeRound(new ArrayList<>(round.captured), round.startTime);
     }
 
-    /**
-     * 这一轮里还没轮到的玩家下线：当场采集，不让他漏掉这一轮。
-     * LOWEST：在别的插件处理下线（清背包、转移物品之类）之前看到的背包，最接近这一轮开始时的样子。
-     */
+    // LOWEST：赶在别的插件处理下线（清背包、转移物品之类）之前采，最接近这一轮开始时的样子
     private final class RoundQuitListener implements Listener {
         @EventHandler(priority = EventPriority.LOWEST)
         public void onPlayerQuit(PlayerQuitEvent evt) {
@@ -546,9 +429,6 @@ public class SeekInventory extends JavaPlugin {
         }
     }
 
-    /**
-     * 卸载时调用：进行中的一轮剩下的玩家同步采完，并交给写库线程
-     */
     private void finishRoundNow() {
         FoliaRound round = foliaRound.get();
         if (round != null) {
@@ -574,9 +454,6 @@ public class SeekInventory extends JavaPlugin {
         finishRound();
     }
 
-    /**
-     * 结束这一轮：停掉分批任务，把采好的快照交给写库线程按顺序写入
-     */
     private void finishRound() {
         if (roundTask != null) {
             roundTask.cancel();
@@ -595,7 +472,7 @@ public class SeekInventory extends JavaPlugin {
             return;
         }
 
-        // 写库线程按顺序写入，避免为每位玩家创建一个数据库任务导致连接池瞬时并发过高。
+        // 按顺序逐个写，每位玩家各开一个数据库任务的话连接池会瞬间并发过高
         submitWrite(() -> {
             int successCount = 0;
 
@@ -612,7 +489,7 @@ public class SeekInventory extends JavaPlugin {
             placeholders.put("time", String.valueOf(totalElapsed));
             sendMessage(languageManager.getMessage("snapshot.batch-save-complete", placeholders));
 
-            // Bukkit 广播必须回到主线程；插件正在卸载时不再广播。
+            // 广播必须回主线程；卸载中就不广播了
             if (isEnabled()) {
                 try {
                     IScheduler.runGlobal(SeekInventory.this, () -> {
@@ -626,11 +503,6 @@ public class SeekInventory extends JavaPlugin {
         });
     }
 
-    /**
-     * 把一次写库交给写库线程；写库线程已关闭时在当前线程直接写（只会发生在卸载收尾时）
-     *
-     * @param task 写库任务（只碰已序列化好的字符串和数据库）
-     */
     private void submitWrite(Runnable task) {
         ExecutorService writer = snapshotWriter;
         if (writer != null) {
@@ -644,9 +516,7 @@ public class SeekInventory extends JavaPlugin {
         task.run();
     }
 
-    /**
-     * 卸载时调用，必须在关闭连接池之前：等写库线程把已交出的快照写完
-     */
+    // 必须在关闭连接池之前调用
     private void shutdownSnapshotWriter() {
         ExecutorService writer = snapshotWriter;
         snapshotWriter = null;
@@ -664,17 +534,6 @@ public class SeekInventory extends JavaPlugin {
         }
     }
 
-    /**
-     * 在服务器主线程采集并序列化一名玩家的完整快照。
-     *
-     * <p>Curios 读取失败时不会伪造一条空饰品快照，而是把 Curios 数据标记为失败；背包和末影箱
-     * 仍会正常保存。真正合法的“饰品栏为空”会序列化成一个空 Inventory，因此时间线能够正确记录
-     * 玩家已经清空饰品的状态。</p>
-     *
-     * @param player 在线玩家
-     * @return 已序列化完成的快照数据
-     * @throws IllegalStateException 当前不在主线程或玩家已经离线
-     */
     private CapturedSnapshot capturePlayerSnapshot(Player player) {
         return capturePlayerSnapshot(player, false);
     }
@@ -687,11 +546,9 @@ public class SeekInventory extends JavaPlugin {
             throw new IllegalStateException("玩家已离线，无法采集快照");
         }
 
-        // 创建临时背包用于立即序列化，临时 Inventory 不会传递给异步线程。
         Inventory invTemp = Bukkit.createInventory(null, 45);
         Inventory endTemp = Bukkit.createInventory(null, 27);
 
-        // 复制背包内容（处理装备槽映射）。
         for (int i = 0; i < 41; i++) {
             ItemStack itemStack = null;
             if (i == 36) {
@@ -714,7 +571,6 @@ public class SeekInventory extends JavaPlugin {
             invTemp.setItem(i, itemStack);
         }
 
-        // 复制末影箱内容。
         for (int i = 0; i < 27; i++) {
             endTemp.setItem(i, player.getEnderChest().getItem(i));
         }
@@ -728,7 +584,7 @@ public class SeekInventory extends JavaPlugin {
         if (curiosExpected) {
             try {
                 List<ItemStack> curiosItems = CuriosHandler.getCuriosItems(player);
-                // 即使饰品栏合法为空，也必须生成一条空快照，防止“最新记录”停留在旧饰品状态。
+                // 饰品栏合法为空也要存一条空快照，不然「最新记录」会停在旧饰品
                 curiosData = serializeCuriosItems(curiosItems);
             } catch (Exception e) {
                 Map<String, String> placeholders = new HashMap<>();
@@ -741,18 +597,9 @@ public class SeekInventory extends JavaPlugin {
         return new CapturedSnapshot(player.getName(), invData, endData, curiosData, curiosExpected);
     }
 
-    /**
-     * 把 Curios 物品列表序列化为历史快照格式。
-     *
-     * <p>每批最多 54 件，多个批次继续使用旧版兼容的 {@link #CURIOS_BATCH_SEPARATOR} 连接。
-     * 空列表也会生成一个 54 格空 Inventory 的序列化结果，从而明确表示“该时间点饰品栏为空”。</p>
-     *
-     * @param curiosItems 已从主线程读取的非空饰品列表
-     * @return Curios 快照字符串，永不返回 null
-     */
     private String serializeCuriosItems(List<ItemStack> curiosItems) {
         if (curiosItems == null || curiosItems.isEmpty()) {
-            // 历史读取端固定使用 54 格容器反序列化 Curios；空快照也保持 54 格最稳妥。
+            // 读取端固定用 54 格容器反序列化 Curios，空快照也保持 54 格
             Inventory emptyCurios = Bukkit.createInventory(null, 54);
             return ISerializer.serializerInventory(emptyCurios);
         }
@@ -783,14 +630,6 @@ public class SeekInventory extends JavaPlugin {
         return curiosDataBuilder.toString();
     }
 
-    /**
-     * 把已经序列化的玩家快照写入数据库。
-     *
-     * <p>本方法只处理 String 和数据库，不访问 Bukkit Player/NMS/Curios，因此可以安全地在异步线程调用。</p>
-     *
-     * @param snapshot 主线程采集完成的快照
-     * @return true 表示本次应保存的所有类型都写入成功
-     */
     private boolean persistCapturedSnapshot(CapturedSnapshot snapshot) {
         long startTime = System.currentTimeMillis();
 
@@ -801,7 +640,7 @@ public class SeekInventory extends JavaPlugin {
 
         boolean curiosSaved = true;
         if (snapshot.curiosExpected) {
-            // null 表示主线程读取 Curios 时发生了真实故障，不能用空快照掩盖。
+            // null 是读 Curios 时真出了故障，不能拿空快照盖过去
             curiosSaved = snapshot.curiosData != null
                     && dataManager.saveSnapshot(snapshot.playerName, DataManager.TYPE_CURIOS, snapshot.curiosData);
         }
@@ -818,12 +657,6 @@ public class SeekInventory extends JavaPlugin {
         return success;
     }
 
-    /**
-     * 计算序列化用的库存大小（向上取整到 9 的倍数，范围 9-54）。
-     *
-     * @param itemCount 物品数量
-     * @return 库存大小
-     */
     private int calculateInventorySize(int itemCount) {
         if (itemCount <= 0) {
             return 9;
@@ -832,13 +665,6 @@ public class SeekInventory extends JavaPlugin {
         return Math.min(54, Math.max(9, size));
     }
 
-    /**
-     * 保存单个玩家的快照（用于手动保存命令）。
-     *
-     * <p>如果调用方不在主线程，会先切回主线程完成数据采集；采集完成后交给写库线程写数据库。</p>
-     *
-     * @param player 玩家
-     */
     public void savePlayerSnapshot(final Player player) {
         if (player == null ? !Bukkit.isPrimaryThread() : !IScheduler.isOwnedByCurrentRegion(player)) {
             if (player == null) {
@@ -872,12 +698,6 @@ public class SeekInventory extends JavaPlugin {
         }
     }
 
-    /**
-     * 提取异常中最有用的错误信息，避免日志只得到 null。
-     *
-     * @param throwable 异常
-     * @return 非空错误描述
-     */
     private String getErrorMessage(Throwable throwable) {
         if (throwable == null) {
             return "Unknown";
@@ -893,20 +713,10 @@ public class SeekInventory extends JavaPlugin {
         return current.getClass().getName() + ": " + message;
     }
 
-    /**
-     * 发送控制台消息
-     *
-     * @param message 消息内容
-     */
     public void sendMessage(String message) {
         Bukkit.getConsoleSender().sendMessage(message);
     }
 
-    /**
-     * 发送警告消息
-     *
-     * @param message 消息内容
-     */
     public void sendWarning(String message) {
         if (languageManager != null) {
             String prefix = languageManager.getMessage("console.warning-prefix");
@@ -916,11 +726,6 @@ public class SeekInventory extends JavaPlugin {
         }
     }
 
-    /**
-     * 发送错误消息
-     *
-     * @param message 消息内容
-     */
     public void sendError(String message) {
         if (languageManager != null) {
             String prefix = languageManager.getMessage("console.error-prefix");
@@ -929,8 +734,6 @@ public class SeekInventory extends JavaPlugin {
             Bukkit.getConsoleSender().sendMessage("§c[ERROR] " + message);
         }
     }
-
-    // Getter 方法
 
     public static SeekInventory getInstance() {
         return instance;
@@ -948,20 +751,10 @@ public class SeekInventory extends JavaPlugin {
         return dataManager;
     }
 
-    /**
-     * 获取领取授权管理器
-     *
-     * @return 领取授权管理器
-     */
     public ClaimManager getClaimManager() {
         return claimManager;
     }
 
-    /**
-     * 获取领取行为上报器
-     *
-     * @return 领取行为上报器
-     */
     public ClaimReporter getClaimReporter() {
         return claimReporter;
     }

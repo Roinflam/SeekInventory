@@ -18,21 +18,12 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * Inv 命令处理器
- * 快捷打开背包命令
- *
  * @author Tany天炎
  */
 public class Inv implements CommandExecutor {
 
-    /** 插件实例 */
     private final SeekInventory plugin;
 
-    /**
-     * 构造函数
-     *
-     * @param plugin 插件实例
-     */
     public Inv(SeekInventory plugin) {
         this.plugin = plugin;
     }
@@ -48,9 +39,6 @@ public class Inv implements CommandExecutor {
         return true;
     }
 
-    /**
-     * 处理inv命令
-     */
     private void handleInvCommand(CommandSender sender, String[] args) {
         if (!sender.hasPermission("si.open")) {
             sender.sendMessage(IString.color(plugin.getLanguageManager().getMessage("command.no-permission")));

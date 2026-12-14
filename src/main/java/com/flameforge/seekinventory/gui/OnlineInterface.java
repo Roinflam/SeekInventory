@@ -1,5 +1,3 @@
-// 文件：OnlineInterface.java
-// 路径：src/main/java/com/flameforge/seekinventory/gui/OnlineInterface.java
 package com.flameforge.seekinventory.gui;
 
 import com.flameforge.seekinventory.SeekInventory;
@@ -30,45 +28,28 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 在线玩家背包界面
- * 实时同步玩家背包内容
- *
  * @author Tany天炎
  */
 public class OnlineInterface implements InventoryHolder {
 
-    /** 活跃GUI实例映射（查看者UUID -> GUI实例） */
     private static final Map<UUID, OnlineInterface> ACTIVE_GUIS = new ConcurrentHashMap<>();
 
-    /** 静态监听器是否已注册 */
     private static boolean registered = false;
 
-    /** 插件实例 */
     private final SeekInventory plugin;
 
-    /** 界面唯一标识 */
     private final String serial;
 
-    /** 背包界面 */
     private final Inventory inventory;
 
-    /** 查看者 */
     private final Player viewer;
 
-    /** 目标玩家 */
     private final Player target;
 
-    /** 同步任务ID */
     private IScheduler.Task syncTask;
 
-    /** 占位符物品 - 橙色玻璃板 */
     private ItemStack placeholderItem;
 
-    /**
-     * 注册静态监听器（仅首次调用生效）
-     *
-     * @param plugin 插件实例
-     */
     public static void registerListener(Plugin plugin) {
         if (!registered) {
             Bukkit.getPluginManager().registerEvents(new GUIListener(), plugin);
@@ -76,11 +57,7 @@ public class OnlineInterface implements InventoryHolder {
         }
     }
 
-    /**
-     * 清理所有活跃实例并重置注册状态
-     */
     public static void cleanup() {
-        // 停止所有活跃实例的同步任务
         for (OnlineInterface gui : ACTIVE_GUIS.values()) {
             gui.stopSyncTask();
         }
@@ -88,37 +65,25 @@ public class OnlineInterface implements InventoryHolder {
         registered = false;
     }
 
-    /**
-     * 构造函数
-     *
-     * @param viewer 查看者
-     * @param target 目标玩家
-     * @param plugin 插件实例
-     */
     public OnlineInterface(Player viewer, Player target, SeekInventory plugin) {
         this.plugin = plugin;
         this.viewer = viewer;
         this.target = target;
         this.serial = IRandom.createRandomString(8);
 
-        // 创建界面标题
         Map<String, String> placeholders = new HashMap<>();
         placeholders.put("player", target.getName());
         String title = plugin.getLanguageManager().getMessage("gui.online-inventory-title", placeholders);
 
         this.inventory = Bukkit.createInventory(this, 45, IString.color(title));
 
-        // 创建占位符物品
         createPlaceholderItem();
 
-        // 初始加载背包内容
         syncInventoryFromPlayer();
 
-        // 确保静态监听器已注册，然后加入活跃映射（自动覆盖旧实例）
         registerListener(plugin);
         ACTIVE_GUIS.put(viewer.getUniqueId(), this);
 
-        // 启动定时同步任务
         startSyncTask();
     }
 
@@ -127,9 +92,6 @@ public class OnlineInterface implements InventoryHolder {
         return inventory;
     }
 
-    /**
-     * 创建占位符物品（橙色玻璃板）
-     */
     private void createPlaceholderItem() {
         String displayName = plugin.getLanguageManager().getMessage("gui.placeholder-name");
         List<String> loreList = plugin.getLanguageManager().getMessageList("gui.placeholder-lore");
@@ -140,13 +102,9 @@ public class OnlineInterface implements InventoryHolder {
                 .getItemStack();
     }
 
-    /**
-     * 从玩家背包同步到界面
-     */
     private void syncInventoryFromPlayer() {
         inventory.clear();
 
-        // 同步背包内容（0-40槽位）
         for (int i = 0; i < 41; i++) {
             ItemStack itemStack = getPlayerSlot(i);
             if (!IItem.isEmpty(itemStack)) {
@@ -154,29 +112,18 @@ public class OnlineInterface implements InventoryHolder {
             }
         }
 
-        // 设置占位符（41-44槽位）
         for (int i = 41; i < 45; i++) {
             inventory.setItem(i, placeholderItem);
         }
     }
 
-    /**
-     * 从界面同步到玩家背包
-     */
     private void syncInventoryToPlayer() {
-        // 只同步0-40槽位，忽略占位符槽位
         for (int i = 0; i < 41; i++) {
             ItemStack itemStack = inventory.getItem(i);
             setPlayerSlot(i, itemStack);
         }
     }
 
-    /**
-     * 获取玩家背包槽位（处理装备槽映射）
-     *
-     * @param index 界面槽位
-     * @return 物品
-     */
     private ItemStack getPlayerSlot(int index) {
         try {
             if (index == 36) return target.getInventory().getItem(39);
@@ -189,12 +136,6 @@ public class OnlineInterface implements InventoryHolder {
         }
     }
 
-    /**
-     * 设置玩家背包槽位（处理装备槽映射）
-     *
-     * @param index 界面槽位
-     * @param itemStack 物品
-     */
     private void setPlayerSlot(int index, ItemStack itemStack) {
         try {
             if (index == 36) {
@@ -212,16 +153,10 @@ public class OnlineInterface implements InventoryHolder {
         }
     }
 
-    /**
-     * 启动同步任务
-     */
     private void startSyncTask() {
         syncTask = IScheduler.runAsyncTimer(plugin, task -> syncInventoryFromPlayer(), 5, 5);
     }
 
-    /**
-     * 停止同步任务
-     */
     private void stopSyncTask() {
         if (syncTask != null) {
             syncTask.cancel();
@@ -229,27 +164,19 @@ public class OnlineInterface implements InventoryHolder {
         }
     }
 
-    /**
-     * 处理背包点击（由静态监听器路由调用）
-     *
-     * @param evt 点击事件
-     */
     private void handleClick(InventoryClickEvent evt) {
-        // 阻止点击占位符槽位（41-44）
         if (evt.getRawSlot() >= 41 && evt.getRawSlot() <= 44) {
             evt.setCancelled(true);
             viewer.sendMessage(IString.color(plugin.getLanguageManager().getMessage("gui.placeholder-click-blocked")));
             return;
         }
 
-        // 检查编辑权限
         if (!viewer.hasPermission("si.edit")) {
             evt.setCancelled(true);
             viewer.sendMessage(IString.color(plugin.getLanguageManager().getMessage("gui.no-edit-permission")));
             return;
         }
 
-        // 暂停同步，执行编辑，然后恢复同步
         stopSyncTask();
 
         IScheduler.runAtEntity(plugin, target, this::syncInventoryToPlayer);
@@ -257,20 +184,10 @@ public class OnlineInterface implements InventoryHolder {
         startSyncTask();
     }
 
-    /**
-     * 处理背包关闭（由静态监听器路由调用）
-     *
-     * @param evt 关闭事件
-     */
     private void handleClose(InventoryCloseEvent evt) {
         stopSyncTask();
     }
 
-    /**
-     * 处理目标玩家下线（由静态监听器路由调用）
-     *
-     * @param evt 退出事件
-     */
     private void handlePlayerQuit(PlayerQuitEvent evt) {
         // 下线事件在目标玩家的线程上，Folia 上查看者可能在别的区域
         Tasks.atEntityNow(plugin, viewer, () -> {
@@ -281,7 +198,6 @@ public class OnlineInterface implements InventoryHolder {
             viewer.sendMessage(IString.color(plugin.getLanguageManager().getMessage("gui.target-offline", placeholders)));
         });
 
-        // 延迟打开离线背包
         IScheduler.runAtEntityLater(plugin, viewer, () -> {
             if (!viewer.isOnline()) {
                 return;
@@ -291,33 +207,16 @@ public class OnlineInterface implements InventoryHolder {
         }, 10);
     }
 
-    /**
-     * 获取界面唯一标识
-     *
-     * @return 唯一标识
-     */
     public String getSerial() {
         return serial;
     }
 
-    /**
-     * 获取目标玩家
-     *
-     * @return 目标玩家
-     */
     public Player getTarget() {
         return target;
     }
 
-    /**
-     * 静态内部监听器
-     * 全局只注册一次，通过 ACTIVE_GUIS 路由到具体实例
-     */
     private static class GUIListener implements Listener {
 
-        /**
-         * 处理背包点击事件
-         */
         @EventHandler(priority = EventPriority.LOWEST)
         private void onInventoryClick(InventoryClickEvent evt) {
             if (!(evt.getWhoClicked() instanceof Player)) {
@@ -339,9 +238,6 @@ public class OnlineInterface implements InventoryHolder {
             }
         }
 
-        /**
-         * 处理背包关闭事件
-         */
         @EventHandler
         private void onInventoryClose(InventoryCloseEvent evt) {
             if (!(evt.getInventory().getHolder() instanceof OnlineInterface)) {
@@ -366,10 +262,6 @@ public class OnlineInterface implements InventoryHolder {
             }
         }
 
-        /**
-         * 处理目标玩家下线事件
-         * 遍历所有活跃实例，找到目标匹配的 GUI
-         */
         @EventHandler
         private void onPlayerQuit(PlayerQuitEvent evt) {
             String quitName = evt.getPlayer().getName();

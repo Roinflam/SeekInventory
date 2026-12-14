@@ -9,7 +9,7 @@ public final class Tasks {
     private Tasks() {
     }
 
-    // 非 Folia 上当场执行，和原来一样；Folia 上实体不归当前区域线程管时派到它自己的线程
+    // 非 Folia 当场执行；Folia 上实体不归当前区域线程管时派到它自己的线程
     public static void atEntityNow(Plugin plugin, Entity entity, Runnable task) {
         if (!IScheduler.isFolia() || IScheduler.isOwnedByCurrentRegion(entity)) {
             task.run();

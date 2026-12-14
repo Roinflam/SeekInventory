@@ -27,83 +27,43 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArraySet;
 
 /**
- * 领取授权核心管理器
- *
- * <p>负责三张表的建立与维护：</p>
- * <ul>
- *   <li>{@code claim_grants} —— 玩家的领取额度（每位玩家每种类型至多一条）</li>
- *   <li>{@code claim_taken} —— 已被领取的快照槽位（防止同一物品被重复领取）</li>
- *   <li>{@code claim_logs} —— 领取会话汇总日志（同时承担待上报队列）</li>
- * </ul>
- *
- * <p><b>防重复领取设计：</b>额度按「次数」计量，但同一条快照的同一个槽位在
- * {@code claim_taken} 中唯一。这样玩家即使拥有多次额度、可以无限次重开界面，
- * 也无法把同一件独一无二的物品领取两次。</p>
- *
- * <p><b>并发与性能：</b>授权对象常驻内存（{@link #grants}），额度扣减在内存中同步完成
- * （对 {@link ClaimGrant} 对象加锁），数据库写入异步执行，避免主线程 I/O 卡顿。
- * 权衡：若服务端在扣减后、异步落库前崩溃，该次扣减会丢失（玩家可多领 1 件）。
- * 由于窗口期仅数毫秒且领取为低频操作，此权衡是可接受的。</p>
+ * 额度按次数算，但同一份快照的同一个槽位在 claim_taken 里唯一，重开界面也领不到第二次。
+ * 扣减在内存里同步完成、异步落库：扣完到落库之间崩服会丢这次扣减（多领一件），窗口只有几毫秒，可以接受。
+ * 带数据库读写的方法都要在异步线程调用，tryConsume 可以在主线程调。
  *
  * @author Tany天炎
  */
 public class ClaimManager {
 
-    /** 插件实例 */
     private final SeekInventory plugin;
 
-    /** 数据库管理器（复用 DataManager 内已初始化的连接池） */
     private final DatabaseManager databaseManager;
 
-    /** 授权缓存：key = 玩家名小写|类型 -> 授权对象 */
     private final ConcurrentHashMap<String, ClaimGrant> grants = new ConcurrentHashMap<>();
 
-    /** 已领取槽位缓存：key = 玩家名小写|快照ID -> 槽位全局索引集合 */
     private final ConcurrentHashMap<String, Set<Integer>> takenCache = new ConcurrentHashMap<>();
 
-    /** 领取消耗结果枚举 */
     public enum ConsumeResult {
-        /** 领取成功 */
         SUCCESS,
-        /** 没有该类型的授权 */
         NO_GRANT,
-        /** 授权已过期 */
         EXPIRED,
-        /** 额度已用尽 */
         EXHAUSTED,
-        /** 该槽位此前已被领取过 */
         ALREADY_TAKEN
     }
 
-    /**
-     * 快照条目（含元数据，可选携带序列化数据）
-     */
     public static class SnapshotEntry {
 
-        /** 数据库主键 */
         private final long id;
 
-        /** 快照所属玩家名 */
         private final String playerName;
 
-        /** 快照类型 */
         private final String type;
 
-        /** 记录时间（秒级时间戳） */
         private final long createdAt;
 
-        /** 序列化数据（列表查询时为 null，按 ID 查询时非 null） */
+        // 列表查询时为 null，按 ID 查询时才有
         private final String data;
 
-        /**
-         * 构造函数
-         *
-         * @param id         数据库主键
-         * @param playerName 所属玩家名
-         * @param type       快照类型
-         * @param createdAt  记录时间（秒）
-         * @param data       序列化数据，可为 null
-         */
         public SnapshotEntry(long id, String playerName, String type, long createdAt, String data) {
             this.id = id;
             this.playerName = playerName;
@@ -133,27 +93,16 @@ public class ClaimManager {
         }
     }
 
-    /**
-     * 构造函数
-     *
-     * @param plugin 插件实例
-     */
     public ClaimManager(SeekInventory plugin) {
         this.plugin = plugin;
         this.databaseManager = plugin.getDataManager().getDatabaseManager();
     }
 
-    /**
-     * 初始化：建表 + 加载未过期授权到内存
-     */
     public void initialize() {
         createTables();
         loadGrants();
     }
 
-    /**
-     * 创建领取功能所需的三张表及索引
-     */
     private void createTables() {
         String createGrants = "CREATE TABLE IF NOT EXISTS claim_grants (" +
                 "id INTEGER PRIMARY KEY AUTOINCREMENT," +
@@ -215,9 +164,6 @@ public class ClaimManager {
         }
     }
 
-    /**
-     * 从数据库加载所有未过期的授权到内存缓存
-     */
     private void loadGrants() {
         String sql = "SELECT player_name, grant_type, remaining, total, granter, created_at, expire_at " +
                 "FROM claim_grants WHERE expire_at > ? AND remaining > 0";
@@ -252,20 +198,7 @@ public class ClaimManager {
         }
     }
 
-    // ==================== 授权发放 / 撤销 / 查询 ====================
-
-    /**
-     * 发放授权（同玩家同类型重复发放时：次数累加，过期时间取较晚者）
-     *
-     * <p>本方法包含数据库写入，请在异步线程调用。</p>
-     *
-     * @param playerName 目标玩家名（规范大小写）
-     * @param type       授权类型
-     * @param count      发放次数，调用方需保证 &gt; 0
-     * @param hours      有效期小时数，调用方需保证 &gt; 0
-     * @param granter    发放者名称
-     * @return 发放后的授权对象，失败返回 null
-     */
+    // 同一玩家同一类型重复发放：次数累加，过期时间取较晚的
     public ClaimGrant grant(String playerName, String type, int count, int hours, String granter) {
         String cacheKey = key(playerName, type);
         long current = now();
@@ -280,7 +213,6 @@ public class ClaimManager {
             long expireAt;
 
             if (exist != null && !exist.isExpired()) {
-                // 累加已有授权
                 newRemaining = exist.getRemaining() + count;
                 newTotal = exist.getTotal() + count;
                 createdAt = exist.getCreatedAt();
@@ -292,7 +224,7 @@ public class ClaimManager {
                 expireAt = newExpire;
             }
 
-            // 使用 INSERT OR REPLACE 而非 UPSERT，兼容较老版本的 sqlite-jdbc 驱动
+            // 用 INSERT OR REPLACE 不用 UPSERT，较老的 sqlite-jdbc 不支持
             String sql = "INSERT OR REPLACE INTO claim_grants " +
                     "(player_name, grant_type, remaining, total, granter, created_at, expire_at) " +
                     "VALUES (?, ?, ?, ?, ?, ?, ?)";
@@ -323,15 +255,6 @@ public class ClaimManager {
         }
     }
 
-    /**
-     * 撤销授权
-     *
-     * <p>本方法包含数据库写入，请在异步线程调用。</p>
-     *
-     * @param playerName 目标玩家名
-     * @param type       授权类型，传 null 表示撤销该玩家全部类型
-     * @return 实际撤销的授权条数
-     */
     public int revoke(String playerName, String type) {
         String sql = type == null
                 ? "DELETE FROM claim_grants WHERE player_name = ? COLLATE NOCASE"
@@ -354,7 +277,6 @@ public class ClaimManager {
             return 0;
         }
 
-        // 同步清理内存缓存
         if (type == null) {
             for (String t : allTypes()) {
                 grants.remove(key(playerName, t));
@@ -365,13 +287,6 @@ public class ClaimManager {
         return deleted;
     }
 
-    /**
-     * 获取玩家某类型的可用授权
-     *
-     * @param playerName 玩家名
-     * @param type       授权类型
-     * @return 可用授权对象；不存在、已过期或已用尽时返回 null
-     */
     public ClaimGrant getUsableGrant(String playerName, String type) {
         ClaimGrant grant = grants.get(key(playerName, type));
         if (grant == null) {
@@ -383,23 +298,10 @@ public class ClaimManager {
         return grant;
     }
 
-    /**
-     * 获取玩家某类型的授权（不判断是否可用，用于区分「无授权 / 已过期 / 已用尽」）
-     *
-     * @param playerName 玩家名
-     * @param type       授权类型
-     * @return 授权对象，不存在返回 null
-     */
     public ClaimGrant getGrant(String playerName, String type) {
         return grants.get(key(playerName, type));
     }
 
-    /**
-     * 获取玩家全部可用授权
-     *
-     * @param playerName 玩家名
-     * @return 可用授权列表（可能为空，永不为 null）
-     */
     public List<ClaimGrant> getUsableGrants(String playerName) {
         List<ClaimGrant> list = new ArrayList<>();
         for (String type : allTypes()) {
@@ -411,11 +313,6 @@ public class ClaimManager {
         return list;
     }
 
-    /**
-     * 获取全服所有可用授权（用于 /seekclaim query 无参查询）
-     *
-     * @return 可用授权列表
-     */
     public List<ClaimGrant> getAllUsableGrants() {
         List<ClaimGrant> list = new ArrayList<>();
         for (ClaimGrant grant : grants.values()) {
@@ -427,20 +324,6 @@ public class ClaimManager {
         return list;
     }
 
-    // ==================== 额度消耗 ====================
-
-    /**
-     * 尝试消耗一次领取额度并标记槽位已领取
-     *
-     * <p>内存判定与扣减为同步原子操作，数据库写入异步执行。
-     * 本方法可在主线程安全调用。</p>
-     *
-     * @param playerName 领取者玩家名
-     * @param type       领取类型
-     * @param snapshotId 来源快照主键
-     * @param slot       槽位全局索引
-     * @return 消耗结果
-     */
     public ConsumeResult tryConsume(String playerName, String type, long snapshotId, int slot) {
         ClaimGrant grant = grants.get(key(playerName, type));
         if (grant == null) {
@@ -457,7 +340,6 @@ public class ClaimManager {
             if (grant.getRemaining() <= 0) {
                 return ConsumeResult.EXHAUSTED;
             }
-            // add 返回 false 说明该槽位已在集合中（已被领取）
             if (!taken.add(slot)) {
                 return ConsumeResult.ALREADY_TAKEN;
             }
@@ -467,8 +349,7 @@ public class ClaimManager {
         final int remainingAfter = grant.getRemaining();
         final long takenAt = now();
 
-        // 异步落库：先写已领取槽位（防重复的关键），再更新额度
-        // 关服流程中无法调度任务，此时退化为同步写入，确保扣减不丢失
+        // 先写已领取槽位（防重复靠它），再更新额度。关服时调度不了任务，退回同步写，扣减不能丢
         if (plugin.isEnabled()) {
             IScheduler.runAsync(plugin, new Runnable() {
                 @Override
@@ -482,7 +363,6 @@ public class ClaimManager {
             persistRemaining(playerName, type, remainingAfter);
         }
 
-        // 额度归零时移除授权，玩家随即失去查看历史备份的权限
         if (remainingAfter <= 0) {
             grants.remove(key(playerName, type));
         }
@@ -490,14 +370,6 @@ public class ClaimManager {
         return ConsumeResult.SUCCESS;
     }
 
-    /**
-     * 持久化「已领取槽位」记录
-     *
-     * @param playerName 玩家名
-     * @param snapshotId 快照主键
-     * @param slot       槽位全局索引
-     * @param takenAt    领取时间（秒）
-     */
     private void persistTaken(String playerName, long snapshotId, int slot, long takenAt) {
         String sql = "INSERT OR IGNORE INTO claim_taken (player_name, snapshot_id, slot, taken_at) " +
                 "VALUES (?, ?, ?, ?)";
@@ -517,13 +389,6 @@ public class ClaimManager {
         }
     }
 
-    /**
-     * 持久化剩余额度；额度为 0 时直接删除授权行
-     *
-     * @param playerName 玩家名
-     * @param type       授权类型
-     * @param remaining  剩余次数
-     */
     private void persistRemaining(String playerName, String type, int remaining) {
         String sql = remaining > 0
                 ? "UPDATE claim_grants SET remaining = ? WHERE player_name = ? COLLATE NOCASE AND grant_type = ?"
@@ -549,15 +414,6 @@ public class ClaimManager {
         }
     }
 
-    /**
-     * 加载某玩家在某快照上已领取的槽位集合（带内存缓存）
-     *
-     * <p>包含数据库读取，请在异步线程首次调用（打开界面前）。</p>
-     *
-     * @param playerName 玩家名
-     * @param snapshotId 快照主键
-     * @return 已领取的槽位全局索引集合（永不为 null）
-     */
     public Set<Integer> loadTakenSlots(String playerName, long snapshotId) {
         String cacheKey = takenKey(playerName, snapshotId);
         Set<Integer> cached = takenCache.get(cacheKey);
@@ -589,14 +445,6 @@ public class ClaimManager {
         return result;
     }
 
-    /**
-     * 统计玩家在每份快照上已领取的格数（备份列表界面展示用）
-     *
-     * <p>包含数据库读取，请在异步线程调用。</p>
-     *
-     * @param playerName 玩家名
-     * @return 快照主键 -&gt; 已领取格数（永不为 null）
-     */
     public Map<Long, Integer> countTakenBySnapshot(String playerName) {
         Map<Long, Integer> result = new HashMap<>();
         String sql = "SELECT snapshot_id, COUNT(*) AS cnt FROM claim_taken " +
@@ -620,17 +468,6 @@ public class ClaimManager {
         return result;
     }
 
-    // ==================== 快照读取（按主键，索引稳定） ====================
-
-    /**
-     * 列出玩家某类型的全部快照元数据（不含序列化数据，查询轻量）
-     *
-     * <p>包含数据库读取，请在异步线程调用。</p>
-     *
-     * @param playerName 玩家名
-     * @param type       快照类型
-     * @return 按时间倒序排列的快照条目列表（永不为 null）
-     */
     public List<SnapshotEntry> listSnapshots(String playerName, String type) {
         List<SnapshotEntry> list = new ArrayList<>();
         String sql = "SELECT id, player_name, created_at FROM inventory_snapshots " +
@@ -656,14 +493,6 @@ public class ClaimManager {
         return list;
     }
 
-    /**
-     * 按主键读取快照（含序列化数据）
-     *
-     * <p>包含数据库读取，请在异步线程调用。</p>
-     *
-     * @param snapshotId 快照主键
-     * @return 快照条目，不存在返回 null
-     */
     public SnapshotEntry getSnapshotById(long snapshotId) {
         String sql = "SELECT id, player_name, snapshot_type, created_at, snapshot_data " +
                 "FROM inventory_snapshots WHERE id = ?";
@@ -688,23 +517,8 @@ public class ClaimManager {
         return null;
     }
 
-    /**
-     * 将快照序列化数据解析为「全局索引 -&gt; 物品」映射
-     *
-     * <p>三种类型的全局索引规则：</p>
-     * <ul>
-     *   <li>背包：0 ~ 44，对应 45 格临时容器</li>
-     *   <li>末影箱：0 ~ 26，对应 27 格临时容器</li>
-     *   <li>饰品栏：批次号 × 54 + 批内槽位，与保存时的分批规则一一对应</li>
-     * </ul>
-     * <p>索引由数据本身决定，不受清理、翻页影响，可安全用于持久化「已领取」标记。</p>
-     *
-     * <p>本方法调用 {@code Bukkit.createInventory}，与插件既有快照逻辑一致，
-     * 在异步线程调用。</p>
-     *
-     * @param entry 含序列化数据的快照条目
-     * @return 有序的「全局索引 -&gt; 物品」映射，解析失败返回空映射
-     */
+    // 全局索引：背包 0~44，末影箱 0~26，饰品栏为批次号 × 54 + 批内槽位，和保存时的分批规则对应。
+    // 只由数据本身决定，不受清理、翻页影响，所以能拿来持久化「已领取」
     public LinkedHashMap<Integer, ItemStack> parseSnapshotItems(SnapshotEntry entry) {
         LinkedHashMap<Integer, ItemStack> result = new LinkedHashMap<>();
         if (entry == null || entry.getData() == null || entry.getData().isEmpty()) {
@@ -757,16 +571,6 @@ public class ClaimManager {
         return result;
     }
 
-    // ==================== 日志 ====================
-
-    /**
-     * 写入一条领取会话汇总日志
-     *
-     * <p>包含数据库写入，请在异步线程调用。</p>
-     *
-     * @param log 日志对象（id 字段忽略）
-     * @return 入库后的自增主键，失败返回 -1
-     */
     public long insertLog(ClaimLog log) {
         String sql = "INSERT INTO claim_logs (player_name, grant_type, snapshot_id, snapshot_time, " +
                 "item_summary, item_count, remaining_after, claimed_at, reported) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)";
@@ -797,13 +601,6 @@ public class ClaimManager {
         return -1L;
     }
 
-    /**
-     * 查询尚未上报给管理员的日志
-     *
-     * <p>包含数据库读取，请在异步线程调用。</p>
-     *
-     * @return 待上报日志列表，按时间正序
-     */
     public List<ClaimLog> getUnreportedLogs() {
         List<ClaimLog> list = new ArrayList<>();
         String sql = "SELECT * FROM claim_logs WHERE reported = 0 ORDER BY claimed_at ASC LIMIT 200";
@@ -823,13 +620,6 @@ public class ClaimManager {
         return list;
     }
 
-    /**
-     * 将指定日志标记为已上报
-     *
-     * <p>包含数据库写入，请在异步线程调用。</p>
-     *
-     * @param ids 日志主键列表
-     */
     public void markReported(List<Long> ids) {
         if (ids == null || ids.isEmpty()) {
             return;
@@ -855,16 +645,6 @@ public class ClaimManager {
         }
     }
 
-    /**
-     * 分页查询领取日志
-     *
-     * <p>包含数据库读取，请在异步线程调用。</p>
-     *
-     * @param playerName 玩家名，传 null 查询全服
-     * @param page       页码，从 1 开始
-     * @param pageSize   每页条数
-     * @return 日志列表，按时间倒序
-     */
     public List<ClaimLog> getLogs(String playerName, int page, int pageSize) {
         List<ClaimLog> list = new ArrayList<>();
         String sql = playerName == null
@@ -894,14 +674,6 @@ public class ClaimManager {
         return list;
     }
 
-    /**
-     * 统计日志总数（用于分页）
-     *
-     * <p>包含数据库读取，请在异步线程调用。</p>
-     *
-     * @param playerName 玩家名，传 null 统计全服
-     * @return 日志总数
-     */
     public int countLogs(String playerName) {
         String sql = playerName == null
                 ? "SELECT COUNT(*) FROM claim_logs"
@@ -926,13 +698,6 @@ public class ClaimManager {
         return 0;
     }
 
-    /**
-     * 从结果集读取一条日志
-     *
-     * @param rs 结果集
-     * @return 日志对象
-     * @throws SQLException 读取异常
-     */
     private ClaimLog readLog(ResultSet rs) throws SQLException {
         return new ClaimLog(
                 rs.getLong("id"),
@@ -946,19 +711,6 @@ public class ClaimManager {
                 rs.getLong("claimed_at"));
     }
 
-    // ==================== 定期清理 ====================
-
-    /**
-     * 定期清理（由主类的每小时任务调用，异步线程）
-     *
-     * <p>清理内容：</p>
-     * <ul>
-     *   <li>已过期或额度耗尽的授权行</li>
-     *   <li>超过保留天数且已上报的日志</li>
-     *   <li>对应快照已被删除的孤儿「已领取」记录</li>
-     *   <li>内存中失效的授权与已领取槽位缓存</li>
-     * </ul>
-     */
     public void cleanup() {
         long current = now();
         int keepDays = plugin.getConfigManager().getClaimLogKeepDays();
@@ -966,21 +718,18 @@ public class ClaimManager {
 
         try (Connection conn = databaseManager.getConnection()) {
 
-            // 清理过期 / 耗尽的授权
             try (PreparedStatement stmt = conn.prepareStatement(
                     "DELETE FROM claim_grants WHERE expire_at <= ? OR remaining <= 0")) {
                 stmt.setLong(1, current);
                 stmt.executeUpdate();
             }
 
-            // 清理已上报的历史日志
             try (PreparedStatement stmt = conn.prepareStatement(
                     "DELETE FROM claim_logs WHERE reported = 1 AND claimed_at < ?")) {
                 stmt.setLong(1, logCutoff);
                 stmt.executeUpdate();
             }
 
-            // 清理孤儿已领取记录（对应快照已被快照清理任务删除）
             try (Statement stmt = conn.createStatement()) {
                 stmt.executeUpdate("DELETE FROM claim_taken WHERE snapshot_id NOT IN " +
                         "(SELECT id FROM inventory_snapshots)");
@@ -992,7 +741,6 @@ public class ClaimManager {
             plugin.sendError(plugin.getLanguageManager().getMessage("claim.cleanup-failed", ph));
         }
 
-        // 清理内存缓存
         grants.entrySet().removeIf(entry -> !entry.getValue().isUsable());
         if (takenCache.size() > 512) {
             // 已领取槽位缓存仅为读取加速，超过阈值直接整体丢弃，下次访问按需重建
@@ -1000,44 +748,18 @@ public class ClaimManager {
         }
     }
 
-    // ==================== 工具方法 ====================
-
-    /**
-     * 生成授权缓存键
-     *
-     * @param playerName 玩家名
-     * @param type       类型
-     * @return 缓存键
-     */
     private String key(String playerName, String type) {
         return playerName.toLowerCase(Locale.ROOT) + "|" + type;
     }
 
-    /**
-     * 生成已领取槽位缓存键
-     *
-     * @param playerName 玩家名
-     * @param snapshotId 快照主键
-     * @return 缓存键
-     */
     private String takenKey(String playerName, long snapshotId) {
         return playerName.toLowerCase(Locale.ROOT) + "|" + snapshotId;
     }
 
-    /**
-     * 获取当前秒级时间戳
-     *
-     * @return 秒级时间戳
-     */
     private long now() {
         return System.currentTimeMillis() / 1000L;
     }
 
-    /**
-     * 获取全部支持的授权类型
-     *
-     * @return 类型列表（不可变）
-     */
     public static List<String> allTypes() {
         return Collections.unmodifiableList(java.util.Arrays.asList(
                 DataManager.TYPE_INVENTORY, DataManager.TYPE_ENDERCHEST, DataManager.TYPE_CURIOS));
